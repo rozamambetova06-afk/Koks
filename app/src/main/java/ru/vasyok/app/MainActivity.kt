@@ -13,6 +13,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
 import android.view.Gravity
 import android.view.View
@@ -39,6 +40,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var status: TextView
     private lateinit var tts: TextToSpeech
     private var ttsReady = false
+    private val speechRequestCode = 731
+    private var pendingMicPermission = false
     private var localModel: LlamaModel? = null
     private var downloadReceiverRegistered = false
     private val downloadReceiver = object : BroadcastReceiver() {
@@ -83,7 +86,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (result == TextToSpeech.SUCCESS) {
             val language = tts.setLanguage(Locale("ru", "RU"))
             ttsReady = language != TextToSpeech.LANG_MISSING_DATA && language != TextToSpeech.LANG_NOT_SUPPORTED
-            tts.setSpeechRate(0.94f)
+            tts.setSpeechRate(0.91f)
+            prefs.edit().putBoolean("auto_speak", true).apply()
         }
     }
 
@@ -109,7 +113,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
         val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         brand.addView(label("Абсолют", 23f, primaryText, true))
-        brand.addView(label("личный ИИ • работает на телефоне", 11f, secondaryText))
+        brand.addView(label("личный ИИ • голосовой режим", 11f, secondaryText))
         header.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
         val settings = Button(this).apply {
             text = "⚙"
@@ -144,6 +148,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             background = null
             setPadding(dp(8), dp(7), dp(8), dp(7))
         }
+        val mic = Button(this).apply {
+            text = "🎙"
+            textSize = 19f
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.rgb(65, 83, 112))
+            contentDescription = "Говорить с Абсолютом"
+            setOnClickListener { startVoiceInput() }
+        }
         send = Button(this).apply {
             text = "➤"
             textSize = 19f
@@ -153,6 +166,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setOnClickListener { sendMessage() }
         }
         bottom.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
+        bottom.addView(mic, LinearLayout.LayoutParams(dp(52), dp(46)))
         bottom.addView(send, LinearLayout.LayoutParams(dp(52), dp(46)))
         root.addView(bottom)
         setContentView(root)
@@ -186,6 +200,57 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         lp.setMargins(0, dp(4), 0, dp(4))
         messages.addView(wrap, lp)
         return content
+    }
+
+    private fun startVoiceInput() {
+        if (androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO)
+            != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            pendingMicPermission = true
+            androidx.core.app.ActivityCompat.requestPermissions(
+                this, arrayOf(android.Manifest.permission.RECORD_AUDIO), speechRequestCode
+            )
+            return
+        }
+        launchSpeechRecognizer()
+    }
+
+    private fun launchSpeechRecognizer() {
+        try {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ru-RU")
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "Говорите с Абсолютом")
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            }
+            startActivityForResult(intent, speechRequestCode)
+        } catch (_: Exception) {
+            Toast.makeText(this, "Не найден сервис распознавания речи. Проверьте голосовой ввод Google.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == speechRequestCode) {
+            val granted = grantResults.isNotEmpty() && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (granted && pendingMicPermission) launchSpeechRecognizer()
+            else Toast.makeText(this, "Для голосового общения нужен доступ к микрофону.", Toast.LENGTH_LONG).show()
+            pendingMicPermission = false
+        }
+    }
+
+    @Deprecated("Deprecated in Android, retained for compatibility")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == speechRequestCode && resultCode == RESULT_OK) {
+            val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
+            if (!spoken.isNullOrBlank()) {
+                input.setText(spoken)
+                sendMessage()
+            }
+        }
     }
 
     private fun speakText(text: String) {
