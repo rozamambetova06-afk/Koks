@@ -1,6 +1,13 @@
 package ru.vasyok.app
 
 import android.app.Activity
+import android.app.DownloadManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.net.Uri
+import android.os.Environment
 import android.os.Bundle
 import android.graphics.Color
 import android.graphics.Typeface
@@ -33,6 +40,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var tts: TextToSpeech
     private var ttsReady = false
     private var localModel: LlamaModel? = null
+    private var downloadReceiverRegistered = false
+    private val downloadReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val id = intent?.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L) ?: -1L
+            if (id == prefs.getLong("model_download_id", -2L)) handleDownloadResult(id)
+        }
+    }
+    private val downloadedModelFile: File by lazy {
+        File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), modelFile.name)
+    }
     private val history = JSONArray()
     private val bg = Color.rgb(13, 18, 29)
     private val panel = Color.rgb(24, 32, 47)
@@ -53,12 +70,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         tts = TextToSpeech(this, this)
         showChat()
         restoreHistory()
-        if (modelFile.exists() && modelFile.length() > 300_000_000L) {
-            loadLocalModel()
-        } else if (isWifiConnected()) {
-            downloadAndLoadModel()
-        } else {
-            setStatus("Подключи Wi‑Fi — при первом запуске нужно скачать модель (~398 МБ).")
+        registerDownloadReceiver()
+        when {
+            modelFile.exists() && modelFile.length() > 300_000_000L -> loadLocalModel()
+            downloadedModelFile.exists() && downloadedModelFile.length() > 300_000_000L -> verifyAndInstallDownloadedModel()
+            prefs.contains("model_download_id") -> refreshDownloadStatus()
+            else -> setStatus("Нужно скачать модель (~398 МБ). Нажми отправить сообщение — загрузка продолжится в фоне.")
         }
     }
 
@@ -180,56 +197,105 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (::status.isInitialized) status.text = text
     }
 
-    private fun isWifiConnected(): Boolean {
-        val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
-        val network = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(network) ?: return false
-        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+    private fun registerDownloadReceiver() {
+        val filter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(downloadReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(downloadReceiver, filter)
+        }
+        downloadReceiverRegistered = true
     }
 
     private fun downloadAndLoadModel() {
-        if (!isWifiConnected()) {
-            setStatus("Подключи Wi‑Fi для загрузки модели (~398 МБ).")
+        val manager = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+        val existingId = prefs.getLong("model_download_id", -1L)
+        if (existingId != -1L) {
+            manager.query(DownloadManager.Query().setFilterById(existingId))?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val state = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                    if (state == DownloadManager.STATUS_PENDING || state == DownloadManager.STATUS_RUNNING || state == DownloadManager.STATUS_PAUSED) {
+                        setStatus("Загрузка модели уже идёт в фоне. Можно свернуть Абсолют.")
+                        return
+                    }
+                }
+            }
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Скачать нейросеть?")
+            .setMessage("Размер около 398 МБ. Разрешить загрузку через мобильный интернет? Android продолжит её в фоне, даже если свернуть приложение. Возможен расход мобильного трафика.")
+            .setNegativeButton("Позже", null)
+            .setPositiveButton("Скачать") { _, _ ->
+                try {
+                    val request = DownloadManager.Request(Uri.parse(modelUrl))
+                        .setTitle("Абсолют — загрузка нейросети")
+                        .setDescription("Загружается модель Qwen (~398 МБ). Загрузка продолжится в фоне.")
+                        .setAllowedNetworkTypes(DownloadManager.Request.NETWORK_WIFI or DownloadManager.Request.NETWORK_MOBILE)
+                        .setAllowedOverMetered(true)
+                        .setAllowedOverRoaming(false)
+                        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                        .setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, modelFile.name)
+                    val id = manager.enqueue(request)
+                    prefs.edit().putLong("model_download_id", id).apply()
+                    setStatus("Загрузка началась. Можно свернуть приложение — Android продолжит её в фоне.")
+                    send.isEnabled = true
+                } catch (e: Exception) {
+                    setStatus("Не удалось начать загрузку: ${e.message ?: "ошибка"}")
+                }
+            }
+            .show()
+    }
+
+    private fun refreshDownloadStatus() {
+        val id = prefs.getLong("model_download_id", -1L)
+        if (id == -1L) {
+            setStatus("Нажми отправить сообщение, чтобы скачать модель (~398 МБ).")
             return
         }
+        val manager = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+        manager.query(DownloadManager.Query().setFilterById(id))?.use { cursor ->
+            if (!cursor.moveToFirst()) {
+                prefs.edit().remove("model_download_id").apply()
+                setStatus("Загрузка не найдена. Нажми отправить сообщение, чтобы начать заново.")
+                return
+            }
+            when (cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))) {
+                DownloadManager.STATUS_SUCCESSFUL -> verifyAndInstallDownloadedModel()
+                DownloadManager.STATUS_FAILED -> {
+                    val reason = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
+                    prefs.edit().remove("model_download_id").apply()
+                    setStatus("Загрузка не удалась (код $reason). Нажми отправить сообщение для повтора.")
+                }
+                DownloadManager.STATUS_PAUSED -> setStatus("Загрузка приостановлена Android. Она продолжится, когда сеть станет доступна.")
+                else -> setStatus("Нейросеть загружается в фоне. Следи за уведомлением Android.")
+            }
+        }
+    }
+
+    private fun handleDownloadResult(id: Long) {
+        val manager = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+        manager.query(DownloadManager.Query().setFilterById(id))?.use { cursor ->
+            if (!cursor.moveToFirst()) return
+            when (cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))) {
+                DownloadManager.STATUS_SUCCESSFUL -> verifyAndInstallDownloadedModel()
+                DownloadManager.STATUS_FAILED -> {
+                    val reason = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
+                    prefs.edit().remove("model_download_id").apply()
+                    setStatus("Загрузка не удалась (код $reason). Нажми отправить сообщение для повтора.")
+                }
+            }
+        }
+    }
+
+    private fun verifyAndInstallDownloadedModel() {
         send.isEnabled = false
+        setStatus("Проверяю загруженную нейросеть…")
         scope.launch {
             try {
-                setStatus("Загружаю нейросеть: 0%")
                 withContext(Dispatchers.IO) {
-                    modelFile.parentFile?.mkdirs()
-                    val temp = File(modelFile.parentFile, modelFile.name + ".part")
-                    val conn = (URL(modelUrl).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 30000
-                        readTimeout = 60000
-                        instanceFollowRedirects = true
-                    }
-                    try {
-                        conn.connect()
-                        if (conn.responseCode !in 200..299) error("Сервер модели вернул HTTP ${conn.responseCode}")
-                        val total = conn.contentLengthLong
-                        conn.inputStream.use { input ->
-                            FileOutputStream(temp).use { output ->
-                                val buffer = ByteArray(1024 * 512)
-                                var count: Int
-                                var done = 0L
-                                var lastPercent = -1
-                                while (input.read(buffer).also { count = it } >= 0) {
-                                    if (count == 0) continue
-                                    output.write(buffer, 0, count)
-                                    done += count
-                                    val percent = if (total > 0) (done * 100 / total).toInt() else -1
-                                    if (percent != lastPercent) {
-                                        lastPercent = percent
-                                        withContext(Dispatchers.Main) { setStatus("Загружаю нейросеть: ${if (percent >= 0) "$percent%" else "${done / 1_000_000} МБ"}") }
-                                    }
-                                }
-                                output.fd.sync()
-                            }
-                        }
-                    } finally { conn.disconnect() }
                     val digest = MessageDigest.getInstance("SHA-256")
-                    temp.inputStream().use { stream ->
+                    downloadedModelFile.inputStream().use { stream ->
                         val buffer = ByteArray(1024 * 1024)
                         while (true) {
                             val n = stream.read(buffer)
@@ -238,17 +304,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         }
                     }
                     val hash = digest.digest().joinToString("") { "%02x".format(it) }
-                    if (hash != modelSha256) {
-                        temp.delete()
-                        error("Проверка целостности модели не пройдена. Повтори загрузку.")
-                    }
-                    if (modelFile.exists()) modelFile.delete()
-                    if (!temp.renameTo(modelFile)) error("Не удалось сохранить файл модели.")
+                    if (hash != modelSha256) error("Проверка целостности не пройдена. Повтори загрузку.")
+                    modelFile.parentFile?.mkdirs()
+                    downloadedModelFile.copyTo(modelFile, overwrite = true)
                 }
+                prefs.edit().remove("model_download_id").apply()
                 loadLocalModel()
             } catch (e: Exception) {
-                setStatus("Не удалось загрузить модель: ${e.message ?: "ошибка"}")
                 send.isEnabled = true
+                setStatus("Ошибка проверки модели: ${e.message ?: "неизвестно"}. Попробуй скачать заново.")
             }
         }
     }
@@ -347,12 +411,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun showInfo() {
         android.app.AlertDialog.Builder(this)
             .setTitle("Абсолют • локальная версия")
-            .setMessage("Нейросеть Qwen 0.5B запускается на самом телефоне. Первый файл модели — около 398 МБ, скачивается по Wi‑Fi один раз. После загрузки чат работает без интернета. Ответы могут быть медленнее и проще, чем у облачных ИИ. История чата сохраняется на устройстве.")
+            .setMessage("Нейросеть Qwen 0.5B запускается на самом телефоне. Первый файл модели — около 398 МБ. Его можно скачать по Wi‑Fi или мобильной сети; Android продолжает загрузку в фоне и показывает уведомление. После загрузки чат работает без интернета. Ответы могут быть медленнее и проще, чем у облачных ИИ. История чата сохраняется на устройстве.")
             .setPositiveButton("Понятно", null)
             .show()
     }
 
     override fun onDestroy() {
+        if (downloadReceiverRegistered) {
+            try { unregisterReceiver(downloadReceiver) } catch (_: Exception) { }
+        }
         scope.cancel()
         localModel?.let { model -> CoroutineScope(Dispatchers.IO).launch { Llama.releaseModel(model) } }
         if (::tts.isInitialized) {
