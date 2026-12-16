@@ -240,28 +240,50 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             showGitHubConnectDialog()
             return
         }
-        setStatus("Загружаю историю сборок…")
+        setStatus("Загружаю список проектов GitHub…")
         scope.launch {
             try {
                 val gh = GitHubWorkspaceClient(token)
-                val runs = withContext(Dispatchers.IO) { gh.workflowRuns("rozamambetova06-afk/Koks", "feature/absolute-agent-foundation") }
+                val repos = withContext(Dispatchers.IO) { gh.listRepositories() }
+                if (repos.isEmpty()) {
+                    Toast.makeText(this@MainActivity, "В подключённом аккаунте не найдено репозиториев.", Toast.LENGTH_LONG).show()
+                    return@launch
+                }
+                val labels = repos.map { "${it.fullName} • ${it.defaultBranch}" }.toTypedArray()
+                setStatus("GitHub • проектов доступно: ${repos.size}")
+                android.app.AlertDialog.Builder(this@MainActivity).setTitle("Выбери проект")
+                    .setItems(labels) { _, which -> showRepositoryBuilds(repos[which].fullName) }
+                    .setNegativeButton("Закрыть", null).show()
+            } catch (e: Exception) {
+                setStatus("GitHub • ошибка загрузки проектов")
+                Toast.makeText(this@MainActivity, e.message ?: "Не удалось получить репозитории", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun showRepositoryBuilds(repo: String) {
+        setStatus("Загружаю сборки $repo…")
+        scope.launch {
+            try {
+                val runs = withContext(Dispatchers.IO) {
+                    GitHubWorkspaceClient(SecureGitHubTokenStore.read(this@MainActivity)).workflowRuns(repo)
+                }
                 val entries = (0 until runs.length()).map { i ->
                     val item = runs.getJSONObject(i)
                     val title = item.optString("display_title", item.optString("name", "Сборка"))
                     val state = item.optString("conclusion").takeIf { it.isNotBlank() } ?: item.optString("status")
-                    "$title • #${item.optInt("run_number")} • $state"
+                    "${item.optString("head_branch")} • $title • #${item.optInt("run_number")} • $state"
                 }.toTypedArray()
-                setStatus("GitHub • сборок найдено: ${entries.size}")
+                setStatus("$repo • сборок найдено: ${entries.size}")
                 if (entries.isEmpty()) {
                     android.app.AlertDialog.Builder(this@MainActivity).setTitle("Сборки")
-                        .setMessage("Для выбранной ветки пока нет запусков GitHub Actions.")
+                        .setMessage("Для этого репозитория пока нет запусков GitHub Actions.")
                         .setPositiveButton("Закрыть", null).show()
                     return@launch
                 }
-                android.app.AlertDialog.Builder(this@MainActivity)
-                    .setTitle("Сборки • выбери запуск")
-                    .setItems(entries) { _, which -> showBuildDetails(runs.getJSONObject(which)) }
-                    .setNegativeButton("Закрыть", null).show()
+                android.app.AlertDialog.Builder(this@MainActivity).setTitle("Сборки • $repo")
+                    .setItems(entries) { _, which -> showBuildDetails(repo, runs.getJSONObject(which)) }
+                    .setNegativeButton("Назад") { _, _ -> showBuilds() }.show()
             } catch (e: Exception) {
                 setStatus("GitHub • ошибка загрузки сборок")
                 Toast.makeText(this@MainActivity, e.message ?: "Не удалось получить сборки", Toast.LENGTH_LONG).show()
@@ -269,7 +291,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun showBuildDetails(run: JSONObject) {
+    private fun showBuildDetails(repo: String, run: JSONObject) {
         val runId = run.optLong("id")
         val runUrl = run.optString("html_url")
         val title = run.optString("display_title", "Сборка")
@@ -278,18 +300,18 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         android.app.AlertDialog.Builder(this).setTitle("$title • #${run.optInt("run_number")}")
             .setItems(choices) { _, which ->
                 when (which) {
-                    0 -> showBuildJobs(gh, runId)
-                    1 -> downloadBuildApk(gh, runId)
+                    0 -> showBuildJobs(gh, repo, runId)
+                    1 -> downloadBuildApk(gh, repo, runId)
                     2 -> if (runUrl.isNotBlank()) startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(runUrl)))
                 }
             }.setNegativeButton("Назад", null).show()
     }
 
-    private fun showBuildJobs(gh: GitHubWorkspaceClient, runId: Long) {
+    private fun showBuildJobs(gh: GitHubWorkspaceClient, repo: String, runId: Long) {
         setStatus("Загружаю шаги сборки…")
         scope.launch {
             try {
-                val jobs = withContext(Dispatchers.IO) { gh.workflowJobs("rozamambetova06-afk/Koks", runId) }
+                val jobs = withContext(Dispatchers.IO) { gh.workflowJobs(repo, runId) }
                 val labels = (0 until jobs.length()).map { i ->
                     val job = jobs.getJSONObject(i)
                     "${job.optString("name")} • ${job.optString("conclusion").ifBlank { job.optString("status") }}"
@@ -306,7 +328,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         scope.launch {
                             try {
                                 val logs = withContext(Dispatchers.IO) {
-                                    gh.jobLogs("rozamambetova06-afk/Koks", jobId)
+                                    gh.jobLogs(repo, jobId)
                                 }
                                 setStatus("Логи загружены")
                                 val view = TextView(this@MainActivity).apply {
@@ -330,17 +352,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun downloadBuildApk(gh: GitHubWorkspaceClient, runId: Long) {
+    private fun downloadBuildApk(gh: GitHubWorkspaceClient, repo: String, runId: Long) {
         setStatus("Ищу APK в артефактах сборки…")
         scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    val artifacts = gh.artifacts("rozamambetova06-afk/Koks", runId)
+                    val artifacts = gh.artifacts(repo, runId)
                     var apk: ByteArray? = null
                     for (i in 0 until artifacts.length()) {
                         val item = artifacts.getJSONObject(i)
                         if (item.optBoolean("expired")) continue
-                        val archive = gh.downloadArtifactZip("rozamambetova06-afk/Koks", item.getLong("id"))
+                        val archive = gh.downloadArtifactZip(repo, item.getLong("id"))
                         java.util.zip.ZipInputStream(archive.inputStream()).use { zip ->
                             var entry = zip.nextEntry
                             while (entry != null && apk == null) {
