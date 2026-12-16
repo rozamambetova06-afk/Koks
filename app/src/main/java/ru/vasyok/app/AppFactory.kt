@@ -15,6 +15,9 @@ object AppFactory {
         require(branch.startsWith("absolute-agent/")) {
             "Создавать проекты можно только в отдельной ветке absolute-agent/*."
         }
+        require(Regex("^[A-Za-z0-9][A-Za-z0-9 _-]{0,59}$").matches(projectName)) {
+            "Название проекта должно содержать только латинские буквы, цифры, пробел, дефис или подчёркивание."
+        }
         val slug = projectName.lowercase()
             .replace(Regex("[^a-z0-9]+"), "-").trim('-')
         require(slug.isNotBlank() && slug.length <= 48) { "Укажи короткое название проекта латиницей." }
