@@ -8,7 +8,7 @@ import java.util.UUID
 
 object PemiusClient {
     private const val ENDPOINT = "https://pemius.com/v1/chat/completions"
-    const val DEFAULT_MODEL = "gpt-6-luna"
+    const val DEFAULT_MODEL = "gpt-6-1-sol"
 
     fun complete(apiKey: String, model: String, history: JSONArray): String {
         val messages = JSONArray()
