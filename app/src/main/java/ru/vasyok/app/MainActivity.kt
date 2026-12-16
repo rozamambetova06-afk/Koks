@@ -88,6 +88,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setOnClickListener { showInfo() }
         }
         header.addView(settings)
+        val githubButton = Button(this).apply {
+            text = "GitHub"
+            isAllCaps = false
+            textSize = 12f
+            setOnClickListener { showGitHubConnectDialog() }
+        }
+        header.addView(githubButton)
         voiceToggle = Button(this).apply {
             isAllCaps = false
             textSize = 12f
@@ -151,6 +158,62 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         root.addView(bottom)
         setContentView(root)
         if (history.length() == 0) addMessage("Абсолют", "Привет! Я Абсолют. Подключи API-ключ Pemius в настройках, и мы сможем общаться.")
+    }
+
+    private fun showGitHubConnectDialog() {
+        val tokenInput = EditText(this).apply {
+            hint = "GitHub fine-grained token"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(true)
+        }
+        val fields = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+            addView(label("Подключение GitHub к Абсолюту", 16f, primaryText, true))
+            addView(label("Создай fine-grained token только для выбранного репозитория. Нужны Contents: read/write, Pull requests: read/write, Actions: read/write, Metadata: read. Токен будет зашифрован Android Keystore на этом телефоне.", 12f, secondaryText))
+            addView(tokenInput)
+            addView(label("Не используй классический токен с доступом ко всем репозиториям.", 11f, accent))
+        }
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle("GitHub Workspace")
+            .setView(fields)
+            .setPositiveButton("Подключить и проверить", null)
+            .setNegativeButton("Закрыть", null)
+            .setNeutralButton("Отключить", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val entered = tokenInput.text.toString().trim()
+                if (entered.isNotBlank()) SecureGitHubTokenStore.save(this, entered)
+                val token = SecureGitHubTokenStore.read(this)
+                if (token.isBlank()) {
+                    Toast.makeText(this, "Вставь GitHub token.", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                setStatus("Проверяю подключение GitHub…")
+                scope.launch {
+                    try {
+                        val repos = withContext(Dispatchers.IO) { GitHubWorkspaceClient(token).listRepositories() }
+                        val preview = repos.take(8).joinToString("\n") { "• ${it.fullName} (${it.defaultBranch})" }
+                        setStatus("GitHub подключён • репозиториев: ${repos.size}")
+                        android.app.AlertDialog.Builder(this@MainActivity)
+                            .setTitle("GitHub подключён")
+                            .setMessage(if (preview.isBlank()) "Доступных репозиториев не найдено." else preview)
+                            .setPositiveButton("Готово", null).show()
+                    } catch (e: Exception) {
+                        setStatus("GitHub: ошибка подключения")
+                        Toast.makeText(this@MainActivity, e.message ?: "Не удалось подключиться", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+            dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                SecureGitHubTokenStore.clear(this)
+                setStatus("GitHub отключён на этом устройстве")
+                dialog.dismiss()
+            }
+        }
+        dialog.show()
     }
 
     private fun updateVoiceToggle() {
