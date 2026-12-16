@@ -10,7 +10,7 @@ import java.net.URL
 import java.util.UUID
 
 object PemiusClient {
-    private const val ENDPOINT = "https://pemius.com/v1/chat/completions"
+    private const val ENDPOINT = "https://api.pemius.ru/v1/chat/completions"
     const val DEFAULT_MODEL = "gpt-6-1-sol"
     private val retryDelaysMs = longArrayOf(1500L, 4000L, 9000L)
 
