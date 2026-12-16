@@ -657,6 +657,35 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setPadding(dp(20), dp(8), dp(20), dp(4))
             addView(label("API-ключ хранится на телефоне в зашифрованном виде через Android Keystore.", 12f, secondaryText))
             addView(keyInput)
+            val testKey = Button(this@MainActivity).apply {
+                text = "Проверить API-ключ"
+                isAllCaps = false
+                setOnClickListener {
+                    val candidate = keyInput.text.toString().trim().ifBlank { SecureApiKeyStore.read(this@MainActivity) }
+                    if (candidate.isBlank()) {
+                        Toast.makeText(this@MainActivity, "Сначала вставь API-ключ Pemius.", Toast.LENGTH_LONG).show()
+                    } else {
+                        isEnabled = false
+                        setStatus("Проверяю настоящий доступ к Pemius…")
+                        scope.launch {
+                            try {
+                                val probe = JSONArray().put(JSONObject().put("role", "user").put("content", "Ответь одним словом: готово"))
+                                withContext(Dispatchers.IO) {
+                                    PemiusClient.complete(candidate, PemiusClient.DEFAULT_MODEL, probe)
+                                }
+                                setStatus("Pemius работает • GPT 6.1 Sol")
+                                Toast.makeText(this@MainActivity, "Ключ рабочий. Pemius ответил.", Toast.LENGTH_LONG).show()
+                            } catch (e: Exception) {
+                                setStatus("Pemius не прошёл проверку")
+                                Toast.makeText(this@MainActivity, e.message ?: "Проверка API не прошла.", Toast.LENGTH_LONG).show()
+                            } finally {
+                                isEnabled = true
+                            }
+                        }
+                    }
+                }
+            }
+            addView(testKey)
             addView(label("Модель: GPT 6.1 Sol", 13f, accent).apply { setPadding(0, dp(12), 0, 0) })
         }
         val dialog = android.app.AlertDialog.Builder(this)
@@ -671,8 +700,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 val key = keyInput.text.toString().trim()
                 if (key.isNotBlank()) SecureApiKeyStore.save(this, key)
                 if (SecureApiKeyStore.read(this).isNotBlank()) {
-                    setStatus("Pemius подключён • GPT 6.1 Sol")
-                    Toast.makeText(this, "Настройки облачного ИИ сохранены.", Toast.LENGTH_SHORT).show()
+                    setStatus("API-ключ сохранён • требуется проверка Pemius")
+                    Toast.makeText(this, "Ключ сохранён. Нажми «Проверить API-ключ», чтобы подтвердить подключение.", Toast.LENGTH_LONG).show()
                 } else {
                     setStatus("API-ключ не задан")
                 }
