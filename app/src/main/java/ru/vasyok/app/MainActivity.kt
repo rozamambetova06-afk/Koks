@@ -4,32 +4,36 @@ import android.app.Activity
 import android.os.Bundle
 import android.graphics.Color
 import android.graphics.Typeface
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.speech.tts.TextToSpeech
-import android.speech.tts.Voice
 import android.view.Gravity
 import android.view.View
 import android.widget.*
+import dev.ffmpegkit.llama.Llama
+import dev.ffmpegkit.llama.LlamaConfig
+import dev.ffmpegkit.llama.LlamaModel
+import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
-import java.net.URLEncoder
+import java.security.MessageDigest
 import java.util.Locale
-import java.util.UUID
-import kotlin.concurrent.thread
 
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
-    private val prefs by lazy { getSharedPreferences("vasyok_settings", MODE_PRIVATE) }
+    private val prefs by lazy { getSharedPreferences("absolute_local", MODE_PRIVATE) }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var messages: LinearLayout
     private lateinit var input: EditText
     private lateinit var send: Button
+    private lateinit var status: TextView
     private lateinit var tts: TextToSpeech
     private var ttsReady = false
+    private var localModel: LlamaModel? = null
     private val history = JSONArray()
-    private val tokenLock = Any()
-    @Volatile private var cachedToken: String = ""
-    @Volatile private var tokenExpiresAt: Long = 0L
-
     private val bg = Color.rgb(13, 18, 29)
     private val panel = Color.rgb(24, 32, 47)
     private val botBubble = Color.rgb(31, 42, 59)
@@ -38,40 +42,35 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private val primaryText = Color.rgb(239, 244, 252)
     private val secondaryText = Color.rgb(157, 174, 197)
 
+    private val modelFile: File by lazy {
+        File(File(filesDir, "models"), "qwen2.5-0.5b-instruct-q4_k_m.gguf")
+    }
+    private val modelUrl = "https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf"
+    private val modelSha256 = "6eb923e7d26e9cea28811e1a8e852009b21242fb157b26149d3b188f3a8c8653"
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         tts = TextToSpeech(this, this)
         showChat()
-    }
-
-    override fun onInit(status: Int) {
-        if (status == TextToSpeech.SUCCESS) {
-            val result = tts.setLanguage(Locale("ru", "RU"))
-            ttsReady = result != TextToSpeech.LANG_MISSING_DATA &&
-                result != TextToSpeech.LANG_NOT_SUPPORTED
-            applyVoiceSettings()
-            if (!ttsReady) runOnUiThread {
-                Toast.makeText(this, "Установи русский голос в настройках синтеза речи Android", Toast.LENGTH_LONG).show()
-            }
+        restoreHistory()
+        if (modelFile.exists() && modelFile.length() > 300_000_000L) {
+            loadLocalModel()
+        } else if (isWifiConnected()) {
+            downloadAndLoadModel()
+        } else {
+            setStatus("Подключи Wi‑Fi — при первом запуске нужно скачать модель (~398 МБ).")
         }
     }
 
-    private fun applyVoiceSettings() {
-        if (!ttsReady) return
-        tts.setSpeechRate(prefs.getFloat("speech_rate", 0.94f))
-        tts.setPitch(prefs.getFloat("speech_pitch", 1.0f))
-        val selected = prefs.getString("speech_voice", "") ?: ""
-        if (selected.isNotBlank()) {
-            tts.voices?.firstOrNull { it.name == selected }?.let { tts.voice = it }
-        } else {
-            val russian = tts.voices?.filter { it.locale.language == "ru" }
-                ?.sortedByDescending { it.quality }?.firstOrNull()
-            if (russian != null) tts.voice = russian
+    override fun onInit(result: Int) {
+        if (result == TextToSpeech.SUCCESS) {
+            val language = tts.setLanguage(Locale("ru", "RU"))
+            ttsReady = language != TextToSpeech.LANG_MISSING_DATA && language != TextToSpeech.LANG_NOT_SUPPORTED
+            tts.setSpeechRate(0.94f)
         }
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-
     private fun label(text: String, size: Float, color: Int, bold: Boolean = false) =
         TextView(this).apply {
             this.text = text
@@ -89,29 +88,29 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(2), dp(4), dp(8))
+            setPadding(dp(4), dp(2), dp(4), dp(4))
         }
         val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         brand.addView(label("Абсолют", 23f, primaryText, true))
-        brand.addView(label("персональный ИИ-помощник", 11f, secondaryText))
+        brand.addView(label("личный ИИ • работает на телефоне", 11f, secondaryText))
         header.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
         val settings = Button(this).apply {
             text = "⚙"
-            textSize = 18f
             isAllCaps = false
-            setOnClickListener { showSettings() }
+            setOnClickListener { showInfo() }
         }
         header.addView(settings)
         root.addView(header)
-
-        val scroll = ScrollView(this).apply { clipToPadding = false }
+        status = label("Подготовка локальной нейросети…", 12f, accent)
+        status.setPadding(dp(5), dp(5), dp(5), dp(8))
+        root.addView(status)
+        val scroll = ScrollView(this)
         messages = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(2), dp(4), dp(2), dp(8))
         }
         scroll.addView(messages)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -119,11 +118,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setBackgroundColor(panel)
         }
         input = EditText(this).apply {
-            hint = "Сообщение Абсолюту…"
+            hint = "Напиши Абсолюту…"
             textSize = 15f
             setTextColor(primaryText)
             setHintTextColor(secondaryText)
-            setSingleLine(false)
             minLines = 1
             maxLines = 4
             background = null
@@ -141,7 +139,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         bottom.addView(send, LinearLayout.LayoutParams(dp(52), dp(46)))
         root.addView(bottom)
         setContentView(root)
-        addMessage("Абсолют", "Привет! Я на связи. Подключён к GigaChat. Настрой голос в ⚙.")
+        addMessage("Абсолют", "Я — локальная версия Абсолюта. Моя модель работает прямо на телефоне; после загрузки файла интернет для ответов не нужен.")
     }
 
     private fun addMessage(who: String, body: String): TextView {
@@ -156,19 +154,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             text = body
             textSize = 15.5f
             setTextColor(primaryText)
-            setLineSpacing(dp(2).toFloat(), 1.0f)
+            setLineSpacing(dp(2).toFloat(), 1f)
             setPadding(0, dp(3), 0, 0)
             setTextIsSelectable(true)
         }
         wrap.addView(content)
-        if (!isUser && body != "Подключаюсь к GigaChat…") {
-            val speak = TextView(this).apply {
-                text = "▶  Озвучить"
-                textSize = 12f
-                setTextColor(accent)
-                setPadding(0, dp(7), 0, 0)
-                setOnClickListener { speakText(body) }
-            }
+        if (!isUser) {
+            val speak = label("▶  Озвучить", 12f, accent)
+            speak.setPadding(0, dp(7), 0, 0)
+            speak.setOnClickListener { speakText(body) }
             wrap.addView(speak)
         }
         val lp = LinearLayout.LayoutParams(-1, -2)
@@ -178,182 +172,190 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun speakText(text: String) {
-        if (!ttsReady) {
-            Toast.makeText(this, "Русский голос не установлен. Проверь настройки синтеза речи Android.", Toast.LENGTH_LONG).show()
+        if (ttsReady) tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "absolute_reply")
+        else Toast.makeText(this, "На телефоне не найден русский голос TTS.", Toast.LENGTH_LONG).show()
+    }
+
+    private fun setStatus(text: String) {
+        if (::status.isInitialized) status.text = text
+    }
+
+    private fun isWifiConnected(): Boolean {
+        val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+    }
+
+    private fun downloadAndLoadModel() {
+        if (!isWifiConnected()) {
+            setStatus("Подключи Wi‑Fi для загрузки модели (~398 МБ).")
             return
         }
-        tts.stop()
-        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "vasyok_reply")
-    }
-
-    private fun showSettings() {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(8), dp(18), dp(4))
-        }
-        val key = EditText(this).apply {
-            hint = "Authorization Key GigaChat"
-            setSingleLine(true)
-            setText(prefs.getString("giga_auth_key", ""))
-        }
-        val model = EditText(this).apply {
-            hint = "Модель"
-            setSingleLine(true)
-            setText(prefs.getString("giga_model", "GigaChat-3-Ultra"))
-        }
-        box.addView(label("GigaChat API", 17f, primaryText, true))
-        box.addView(label("Вставь Authorization Key из кабинета разработчика Сбера. Это не пароль от СберБанк Онлайн.", 12f, secondaryText))
-        box.addView(key)
-        box.addView(model)
-        val autoSpeak = CheckBox(this).apply {
-            text = "Автоматически озвучивать ответы"
-            setTextColor(primaryText)
-            isChecked = prefs.getBoolean("auto_speak", false)
-        }
-        box.addView(autoSpeak)
-        box.addView(label("Скорость речи", 13f, secondaryText))
-        val rate = SeekBar(this).apply {
-            max = 100
-            progress = ((prefs.getFloat("speech_rate", 0.94f) - 0.65f) / 0.7f * 100).toInt().coerceIn(0, 100)
-        }
-        box.addView(rate)
-        box.addView(label("Тембр голоса", 13f, secondaryText))
-        val pitch = SeekBar(this).apply {
-            max = 100
-            progress = ((prefs.getFloat("speech_pitch", 1.0f) - 0.7f) / 0.6f * 100).toInt().coerceIn(0, 100)
-        }
-        box.addView(pitch)
-
-        val russianVoices = (tts.voices ?: emptySet<Voice>())
-            .filter { it.locale.language == "ru" }
-            .sortedByDescending { it.quality }
-        val voiceNames = mutableListOf("Автоматически — лучший русский голос")
-        voiceNames.addAll(russianVoices.map { it.name })
-        val voicePicker = Spinner(this)
-        voicePicker.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, voiceNames)
-        val savedVoice = prefs.getString("speech_voice", "") ?: ""
-        voicePicker.setSelection(if (savedVoice.isBlank()) 0 else (russianVoices.indexOfFirst { it.name == savedVoice } + 1).coerceAtLeast(0))
-        box.addView(label("Голос на телефоне", 13f, secondaryText))
-        box.addView(voicePicker)
-        box.addView(label("Качество голоса зависит от установленного движка синтеза речи Android. Можно установить более естественный русский голос в настройках телефона.", 11f, secondaryText))
-
-        android.app.AlertDialog.Builder(this)
-            .setTitle("Настройки Абсолюта")
-            .setView(ScrollView(this).apply { addView(box) })
-            .setPositiveButton("Сохранить") { _, _ ->
-                val speechRate = 0.65f + rate.progress / 100f * 0.7f
-                val speechPitch = 0.7f + pitch.progress / 100f * 0.6f
-                val voiceName = if (voicePicker.selectedItemPosition == 0) "" else russianVoices[voicePicker.selectedItemPosition - 1].name
-                prefs.edit()
-                    .putString("giga_auth_key", key.text.toString().trim())
-                    .putString("giga_model", model.text.toString().trim().ifBlank { "GigaChat-3-Ultra" })
-                    .putBoolean("auto_speak", autoSpeak.isChecked)
-                    .putFloat("speech_rate", speechRate)
-                    .putFloat("speech_pitch", speechPitch)
-                    .putString("speech_voice", voiceName)
-                    .apply()
-                cachedToken = ""
-                tokenExpiresAt = 0L
-                applyVoiceSettings()
-                Toast.makeText(this, "Настройки сохранены", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("Отмена", null)
-            .show()
-    }
-
-    private fun readResponse(conn: HttpURLConnection): String {
-        val code = conn.responseCode
-        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
-        if (code !in 200..299) {
-            val detail = try {
-                JSONObject(body).optString("message").ifBlank { body }
-            } catch (_: Exception) { body }
-            throw Exception("HTTP $code: $detail")
-        }
-        return body
-    }
-
-    private fun getAccessToken(authKey: String): String {
-        synchronized(tokenLock) {
-            if (cachedToken.isNotBlank() && System.currentTimeMillis() < tokenExpiresAt) return cachedToken
-            val conn = (URL("https://ngw.devices.sberbank.ru:9443/api/v2/oauth").openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 25000
-                readTimeout = 25000
-                doOutput = true
-                setRequestProperty("Authorization", "Basic $authKey")
-                setRequestProperty("RqUID", UUID.randomUUID().toString())
-                setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-                setRequestProperty("Accept", "application/json")
-            }
+        send.isEnabled = false
+        scope.launch {
             try {
-                val form = "scope=" + URLEncoder.encode("GIGACHAT_API_PERS", "UTF-8")
-                conn.outputStream.use { it.write(form.toByteArray(Charsets.UTF_8)) }
-                val json = JSONObject(readResponse(conn))
-                val token = json.optString("access_token")
-                if (token.isBlank()) throw Exception("GigaChat не вернул access_token")
-                cachedToken = token
-                tokenExpiresAt = System.currentTimeMillis() + 29L * 60L * 1000L
-                return token
-            } finally { conn.disconnect() }
+                setStatus("Загружаю нейросеть: 0%")
+                withContext(Dispatchers.IO) {
+                    modelFile.parentFile?.mkdirs()
+                    val temp = File(modelFile.parentFile, modelFile.name + ".part")
+                    val conn = (URL(modelUrl).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 30000
+                        readTimeout = 60000
+                        instanceFollowRedirects = true
+                    }
+                    try {
+                        conn.connect()
+                        if (conn.responseCode !in 200..299) error("Сервер модели вернул HTTP ${conn.responseCode}")
+                        val total = conn.contentLengthLong
+                        conn.inputStream.use { input ->
+                            FileOutputStream(temp).use { output ->
+                                val buffer = ByteArray(1024 * 512)
+                                var count: Int
+                                var done = 0L
+                                var lastPercent = -1
+                                while (input.read(buffer).also { count = it } >= 0) {
+                                    if (count == 0) continue
+                                    output.write(buffer, 0, count)
+                                    done += count
+                                    val percent = if (total > 0) (done * 100 / total).toInt() else -1
+                                    if (percent != lastPercent) {
+                                        lastPercent = percent
+                                        withContext(Dispatchers.Main) { setStatus("Загружаю нейросеть: ${if (percent >= 0) "$percent%" else "${done / 1_000_000} МБ"}") }
+                                    }
+                                }
+                                output.fd.sync()
+                            }
+                        }
+                    } finally { conn.disconnect() }
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    temp.inputStream().use { stream ->
+                        val buffer = ByteArray(1024 * 1024)
+                        while (true) {
+                            val n = stream.read(buffer)
+                            if (n < 0) break
+                            digest.update(buffer, 0, n)
+                        }
+                    }
+                    val hash = digest.digest().joinToString("") { "%02x".format(it) }
+                    if (hash != modelSha256) {
+                        temp.delete()
+                        error("Проверка целостности модели не пройдена. Повтори загрузку.")
+                    }
+                    if (modelFile.exists()) modelFile.delete()
+                    if (!temp.renameTo(modelFile)) error("Не удалось сохранить файл модели.")
+                }
+                loadLocalModel()
+            } catch (e: Exception) {
+                setStatus("Не удалось загрузить модель: ${e.message ?: "ошибка"}")
+                send.isEnabled = true
+            }
+        }
+    }
+
+    private fun loadLocalModel() {
+        if (localModel != null) {
+            setStatus("Нейросеть готова • офлайн")
+            send.isEnabled = true
+            return
+        }
+        send.isEnabled = false
+        setStatus("Запускаю нейросеть на телефоне…")
+        scope.launch {
+            try {
+                localModel = withContext(Dispatchers.IO) {
+                    Llama.loadModel(
+                        modelPath = modelFile.absolutePath,
+                        config = LlamaConfig(contextSize = 2048, threads = 4, maxTokens = 256)
+                    )
+                }
+                setStatus("Нейросеть готова • можно общаться без интернета")
+            } catch (e: OutOfMemoryError) {
+                setStatus("Телефону не хватило свободной памяти для запуска модели.")
+            } catch (e: Exception) {
+                setStatus("Ошибка запуска модели: ${e.message ?: "неизвестно"}")
+            } finally {
+                send.isEnabled = true
+            }
         }
     }
 
     private fun sendMessage() {
         val prompt = input.text.toString().trim()
         if (prompt.isEmpty()) return
-        val authKey = prefs.getString("giga_auth_key", "") ?: ""
-        if (authKey.isBlank()) {
-            addMessage("Абсолют", "Сначала добавь Authorization Key GigaChat в настройках.")
+        if (localModel == null) {
+            addMessage("Ты", prompt)
+            input.setText("")
+            if (modelFile.exists()) loadLocalModel() else downloadAndLoadModel()
+            addMessage("Абсолют", "Сначала подготовлю локальную нейросеть. После этого отвечу на твоё сообщение — отправь его ещё раз.")
             return
         }
         addMessage("Ты", prompt)
         history.put(JSONObject().put("role", "user").put("content", prompt))
-        val historySnapshot = JSONArray(history.toString())
-        val model = prefs.getString("giga_model", "GigaChat-3-Ultra") ?: "GigaChat-3-Ultra"
+        persistHistory()
         input.setText("")
         send.isEnabled = false
-        val waiting = addMessage("Абсолют", "Подключаюсь к GigaChat…")
-        thread {
-            var answer = ""
-            var error = ""
+        val waiting = addMessage("Абсолют", "Думаю…")
+        scope.launch {
             try {
-                val token = getAccessToken(authKey)
-                val conn = (URL("https://api.giga.chat/v1/chat/completions").openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 25000
-                    readTimeout = 90000
-                    doOutput = true
-                    setRequestProperty("Authorization", "Bearer $token")
-                    setRequestProperty("Content-Type", "application/json")
-                    setRequestProperty("Accept", "application/json")
+                val recent = StringBuilder()
+                val start = (history.length() - 8).coerceAtLeast(0)
+                for (i in start until history.length()) {
+                    val item = history.getJSONObject(i)
+                    recent.append(if (item.optString("role") == "user") "Пользователь: " else "Абсолют: ")
+                    recent.append(item.optString("content")).append("\n")
                 }
-                try {
-                    val systemPrompt = "Тебя зовут Абсолют. Ты личный помощник пользователя. Отвечай по-русски, дружелюбно, естественно, компактно и по делу. Используй короткие абзацы и списки, не растягивай ответы. В словах, где ударение может быть неоднозначным или влияет на смысл, ставь знак ударения над гласной (Unicode combining acute accent U+0301), например: зво́нит, краси́вее. Не расставляй ударения во всех словах подряд."
-                    val msgs = JSONArray().put(JSONObject().put("role", "system").put("content", systemPrompt))
-                    for (i in 0 until historySnapshot.length()) msgs.put(historySnapshot.getJSONObject(i))
-                    val payload = JSONObject().put("model", model).put("messages", msgs).put("stream", false).put("repetition_penalty", 1)
-                    conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-                    val response = JSONObject(readResponse(conn))
-                    answer = response.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
-                } finally { conn.disconnect() }
-            } catch (e: Exception) { error = e.message ?: "Неизвестная ошибка" }
-            runOnUiThread {
+                val result = withContext(Dispatchers.IO) {
+                    Llama.complete(
+                        localModel!!,
+                        prompt = recent.toString() + "Абсолют:",
+                        systemPrompt = "Тебя зовут Абсолют. Ты личный помощник. Отвечай по-русски, естественно, доброжелательно, честно и по делу. Не выдумывай факты. Если не знаешь — скажи. Учитывай предыдущие сообщения диалога.",
+                        maxTokens = 256
+                    )
+                }
+                val answer = result.text.trim().ifBlank { "Не получилось сформировать ответ. Попробуй спросить иначе." }
                 messages.removeView(waiting.parent as View)
-                if (error.isEmpty()) {
-                    history.put(JSONObject().put("role", "assistant").put("content", answer))
-                    addMessage("Абсолют", answer)
-                    if (prefs.getBoolean("auto_speak", false)) speakText(answer)
-                } else {
-                    addMessage("Абсолют", "Не удалось получить ответ от GigaChat. $error")
-                }
-                send.isEnabled = true
-            }
+                addMessage("Абсолют", answer)
+                history.put(JSONObject().put("role", "assistant").put("content", answer))
+                persistHistory()
+                if (prefs.getBoolean("auto_speak", false)) speakText(answer)
+            } catch (e: OutOfMemoryError) {
+                messages.removeView(waiting.parent as View)
+                addMessage("Абсолют", "Не хватило оперативной памяти. Закрой другие приложения и попробуй снова.")
+            } catch (e: Exception) {
+                messages.removeView(waiting.parent as View)
+                addMessage("Абсолют", "Ошибка локальной модели: ${e.message ?: "неизвестно"}")
+            } finally { send.isEnabled = true }
         }
     }
 
+    private fun restoreHistory() {
+        val saved = prefs.getString("history", "[]") ?: "[]"
+        try {
+            val data = JSONArray(saved)
+            for (i in 0 until data.length()) {
+                val item = data.getJSONObject(i)
+                history.put(item)
+                addMessage(if (item.optString("role") == "user") "Ты" else "Абсолют", item.optString("content"))
+            }
+        } catch (_: Exception) { }
+    }
+
+    private fun persistHistory() {
+        prefs.edit().putString("history", history.toString()).apply()
+    }
+
+    private fun showInfo() {
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Абсолют • локальная версия")
+            .setMessage("Нейросеть Qwen 0.5B запускается на самом телефоне. Первый файл модели — около 398 МБ, скачивается по Wi‑Fi один раз. После загрузки чат работает без интернета. Ответы могут быть медленнее и проще, чем у облачных ИИ. История чата сохраняется на устройстве.")
+            .setPositiveButton("Понятно", null)
+            .show()
+    }
+
     override fun onDestroy() {
+        scope.cancel()
+        localModel?.let { model -> CoroutineScope(Dispatchers.IO).launch { Llama.releaseModel(model) } }
         if (::tts.isInitialized) {
             tts.stop()
             tts.shutdown()
