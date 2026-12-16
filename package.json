@@ -1,0 +1,8 @@
+{
+  "name": "absolute-agent-e2e-smoke",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "test": "node -e \"const fs=require(\u0027fs\u0027); if(!fs.existsSync(\u0027package.json\u0027)) process.exit(1); console.log(\u0027Node project smoke test passed\u0027)\""
+  }
+}
