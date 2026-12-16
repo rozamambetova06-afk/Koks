@@ -151,8 +151,10 @@ class GitHubWorkspaceClient(private val token: String) {
         return JSONObject(request("POST", "/repos/$repo/pulls", body)).getString("html_url")
     }
 
-    fun dispatchWorkflow(repo: String, workflowFile: String, branch: String) {
-        request("POST", "/repos/$repo/actions/workflows/${enc(workflowFile)}/dispatches", JSONObject().put("ref", branch))
+    fun dispatchWorkflow(repo: String, workflowFile: String, branch: String, projectDir: String? = null) {
+        val body = JSONObject().put("ref", branch)
+        if (projectDir != null) body.put("inputs", JSONObject().put("project_dir", projectDir))
+        request("POST", "/repos/$repo/actions/workflows/${enc(workflowFile)}/dispatches", body)
     }
 
     fun workflowJobs(repo: String, runId: Long): JSONArray =
