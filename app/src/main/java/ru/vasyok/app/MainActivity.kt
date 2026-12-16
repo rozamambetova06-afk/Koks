@@ -5,13 +5,14 @@ import android.os.Bundle
 import android.graphics.Color
 import android.view.Gravity
 import android.view.View
-import android.view.inputmethod.InputMethodManager
-import android.content.Context
 import android.widget.*
+import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
+import java.util.UUID
 import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
@@ -20,6 +21,9 @@ class MainActivity : Activity() {
     private lateinit var input: EditText
     private lateinit var send: Button
     private val history = JSONArray()
+    private val tokenLock = Any()
+    @Volatile private var cachedToken: String = ""
+    @Volatile private var tokenExpiresAt: Long = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -80,10 +84,10 @@ class MainActivity : Activity() {
         bottom.addView(send)
         root.addView(bottom)
         setContentView(root)
-        addMessage("Васёк", "Привет! Я на связи. Открой «Настройки» и добавь API-ключ Groq.")
+        addMessage("Васёк", "Привет! Я на связи. Добавь ключ авторизации GigaChat в настройках.")
     }
 
-    private fun addMessage(who: String, body: String) {
+    private fun addMessage(who: String, body: String): TextView {
         val tv = TextView(this).apply {
             text = "$who\n$body"
             textSize = 16f
@@ -94,6 +98,7 @@ class MainActivity : Activity() {
         val lp = LinearLayout.LayoutParams(-1, -2)
         lp.setMargins(0, dp(5), 0, dp(5))
         messages.addView(tv, lp)
+        return tv
     }
 
     private fun showSettings() {
@@ -102,93 +107,146 @@ class MainActivity : Activity() {
             setPadding(dp(20), dp(12), dp(20), dp(8))
         }
         val key = EditText(this).apply {
-            hint = "API-ключ Groq"
+            hint = "Ключ авторизации GigaChat"
             setSingleLine(true)
-            setText(prefs.getString("api_key", ""))
-        }
-        val endpoint = EditText(this).apply {
-            hint = "API URL"
-            setSingleLine(true)
-            setText(prefs.getString("endpoint", "https://api.groq.com/openai/v1/chat/completions"))
+            setText(prefs.getString("giga_auth_key", ""))
         }
         val model = EditText(this).apply {
-            hint = "Модель"
+            hint = "Модель GigaChat"
             setSingleLine(true)
-            setText(prefs.getString("model", "llama-3.3-70b-versatile"))
+            setText(prefs.getString("giga_model", "GigaChat-3-Ultra"))
         }
-        box.addView(TextView(this).apply { text = "Провайдер API"; textSize = 20f })
-        box.addView(TextView(this).apply { text = "Ключ хранится на этом телефоне. Не отправляй его никому." })
+        box.addView(TextView(this).apply {
+            text = "Подключение GigaChat"
+            textSize = 20f
+        })
+        box.addView(TextView(this).apply {
+            text = "Вставь Authorization Key из проекта GigaChat API в личном кабинете Сбера. Не вставляй сюда пароль от СберБанк Онлайн."
+            textSize = 13f
+        })
         box.addView(key)
-        box.addView(endpoint)
         box.addView(model)
-        AlertDialogBuilder(this).create(box) {
-            prefs.edit()
-                .putString("api_key", key.text.toString().trim())
-                .putString("endpoint", endpoint.text.toString().trim())
-                .putString("model", model.text.toString().trim())
-                .apply()
-            Toast.makeText(this, "Настройки сохранены", Toast.LENGTH_SHORT).show()
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Настройки API")
+            .setView(box)
+            .setPositiveButton("Сохранить") { _, _ ->
+                prefs.edit()
+                    .putString("giga_auth_key", key.text.toString().trim())
+                    .putString("giga_model", model.text.toString().trim().ifBlank { "GigaChat-3-Ultra" })
+                    .apply()
+                cachedToken = ""
+                tokenExpiresAt = 0L
+                Toast.makeText(this, "Настройки GigaChat сохранены", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun readResponse(conn: HttpURLConnection): String {
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+        if (code !in 200..299) {
+            val detail = try {
+                JSONObject(body).optString("message").ifBlank { body }
+            } catch (_: Exception) { body }
+            throw Exception("HTTP $code: $detail")
+        }
+        return body
+    }
+
+    private fun getAccessToken(authKey: String): String {
+        synchronized(tokenLock) {
+            if (cachedToken.isNotBlank() && System.currentTimeMillis() < tokenExpiresAt) {
+                return cachedToken
+            }
+            val conn = (URL("https://ngw.devices.sberbank.ru:9443/api/v2/oauth").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 25000
+                readTimeout = 25000
+                doOutput = true
+                setRequestProperty("Authorization", "Basic $authKey")
+                setRequestProperty("RqUID", UUID.randomUUID().toString())
+                setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                setRequestProperty("Accept", "application/json")
+            }
+            try {
+                val form = "scope=" + URLEncoder.encode("GIGACHAT_API_PERS", "UTF-8")
+                conn.outputStream.use { it.write(form.toByteArray(Charsets.UTF_8)) }
+                val json = JSONObject(readResponse(conn))
+                val token = json.optString("access_token")
+                if (token.isBlank()) throw Exception("GigaChat не вернул access_token")
+                cachedToken = token
+                // Access tokens live for 30 minutes; refresh a little early.
+                tokenExpiresAt = System.currentTimeMillis() + 29L * 60L * 1000L
+                return token
+            } finally {
+                conn.disconnect()
+            }
         }
     }
 
     private fun sendMessage() {
         val prompt = input.text.toString().trim()
         if (prompt.isEmpty()) return
-        val apiKey = prefs.getString("api_key", "") ?: ""
-        if (apiKey.isBlank()) {
-            addMessage("Васёк", "Сначала добавь API-ключ в настройках.")
+        val authKey = prefs.getString("giga_auth_key", "") ?: ""
+        if (authKey.isBlank()) {
+            addMessage("Васёк", "Сначала добавь ключ авторизации GigaChat в настройках.")
             return
         }
+
         addMessage("Ты", prompt)
         history.put(JSONObject().put("role", "user").put("content", prompt))
+        val historySnapshot = JSONArray(history.toString())
+        val model = prefs.getString("giga_model", "GigaChat-3-Ultra") ?: "GigaChat-3-Ultra"
         input.setText("")
         send.isEnabled = false
-        addMessage("Васёк", "Думаю…")
+        val waiting = addMessage("Васёк", "Подключаюсь к GigaChat…")
+
         thread {
             var answer = ""
             var error = ""
             try {
-                val endpoint = prefs.getString("endpoint", "https://api.groq.com/openai/v1/chat/completions")!!
-                val model = prefs.getString("model", "llama-3.3-70b-versatile")!!
-                val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                val token = getAccessToken(authKey)
+                val conn = (URL("https://api.giga.chat/v1/chat/completions").openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
-                    connectTimeout = 20000
-                    readTimeout = 60000
+                    connectTimeout = 25000
+                    readTimeout = 90000
                     doOutput = true
-                    setRequestProperty("Authorization", "Bearer $apiKey")
+                    setRequestProperty("Authorization", "Bearer $token")
                     setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("Accept", "application/json")
                 }
-                val msgs = JSONArray().put(JSONObject().put("role", "system").put("content", "Тебя зовут Васёк. Отвечай по-русски, дружелюбно и по делу."))
-                for (i in 0 until history.length()) msgs.put(history.getJSONObject(i))
-                val payload = JSONObject().put("model", model).put("messages", msgs).put("temperature", 0.7)
-                conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-                val code = conn.responseCode
-                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val response = stream.bufferedReader().use { it.readText() }
-                if (code !in 200..299) throw Exception("HTTP $code: $response")
-                answer = JSONObject(response).getJSONArray("choices").getJSONObject(0)
-                    .getJSONObject("message").getString("content")
-                history.put(JSONObject().put("role", "assistant").put("content", answer))
-                conn.disconnect()
+                try {
+                    val msgs = JSONArray()
+                        .put(JSONObject().put("role", "system").put("content", "Тебя зовут Васёк. Отвечай по-русски, дружелюбно, честно и по делу."))
+                    for (i in 0 until historySnapshot.length()) msgs.put(historySnapshot.getJSONObject(i))
+                    val payload = JSONObject()
+                        .put("model", model)
+                        .put("messages", msgs)
+                        .put("stream", false)
+                        .put("repetition_penalty", 1)
+                    conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                    val response = JSONObject(readResponse(conn))
+                    answer = response.getJSONArray("choices")
+                        .getJSONObject(0).getJSONObject("message").getString("content")
+                } finally {
+                    conn.disconnect()
+                }
             } catch (e: Exception) {
                 error = e.message ?: "Неизвестная ошибка"
             }
+
             runOnUiThread {
-                if (messages.childCount > 0) messages.removeViewAt(messages.childCount - 1)
-                addMessage("Васёк", if (error.isEmpty()) answer else "Ошибка API: $error")
+                messages.removeView(waiting)
+                if (error.isEmpty()) {
+                    history.put(JSONObject().put("role", "assistant").put("content", answer))
+                    addMessage("Васёк", answer)
+                } else {
+                    addMessage("Васёк", "Не удалось получить ответ от GigaChat. $error")
+                }
                 send.isEnabled = true
             }
         }
-    }
-}
-
-private class AlertDialogBuilder(private val activity: Activity) {
-    fun create(view: View, save: () -> Unit) {
-        android.app.AlertDialog.Builder(activity)
-            .setTitle("Настройки API")
-            .setView(view)
-            .setPositiveButton("Сохранить") { _, _ -> save() }
-            .setNegativeButton("Отмена", null)
-            .show()
     }
 }
