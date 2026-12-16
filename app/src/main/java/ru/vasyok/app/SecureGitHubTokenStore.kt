@@ -27,14 +27,16 @@ object SecureGitHubTokenStore {
             .putString(VALUE, Base64.encodeToString(encrypted, Base64.NO_WRAP)).apply()
     }
 
-    fun read(context: Context): String = try {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val iv = prefs.getString(IV, null) ?: return ""
-        val value = prefs.getString(VALUE, null) ?: return ""
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP)))
-        String(cipher.doFinal(Base64.decode(value, Base64.NO_WRAP)), Charsets.UTF_8)
-    } catch (_: Exception) { "" }
+    fun read(context: Context): String {
+        return try {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val iv = prefs.getString(IV, null) ?: return ""
+            val value = prefs.getString(VALUE, null) ?: return ""
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP)))
+            String(cipher.doFinal(Base64.decode(value, Base64.NO_WRAP)), Charsets.UTF_8)
+        } catch (_: Exception) { "" }
+    }
 
     fun clear(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(VALUE).remove(IV).apply()
