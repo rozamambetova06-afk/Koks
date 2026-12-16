@@ -24,6 +24,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var status: TextView
     private lateinit var tts: TextToSpeech
     private var ttsReady = false
+    private var autoSpeak = false
+    private lateinit var voiceToggle: Button
     private val speechRequestCode = 731
     private var pendingMicPermission = false
     private val history = JSONArray()
@@ -39,6 +41,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         tts = TextToSpeech(this, this)
+        autoSpeak = prefs.getBoolean("auto_speak", false)
         showChat()
         restoreHistory()
         when {
@@ -52,7 +55,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             val language = tts.setLanguage(Locale("ru", "RU"))
             ttsReady = language != TextToSpeech.LANG_MISSING_DATA && language != TextToSpeech.LANG_NOT_SUPPORTED
             tts.setSpeechRate(0.91f)
-            prefs.edit().putBoolean("auto_speak", true).apply()
         }
     }
 
@@ -86,6 +88,19 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setOnClickListener { showInfo() }
         }
         header.addView(settings)
+        voiceToggle = Button(this).apply {
+            isAllCaps = false
+            textSize = 12f
+            setOnClickListener {
+                autoSpeak = !autoSpeak
+                prefs.edit().putBoolean("auto_speak", autoSpeak).apply()
+                updateVoiceToggle()
+                if (!autoSpeak && ::tts.isInitialized) tts.stop()
+                Toast.makeText(this@MainActivity, if (autoSpeak) "Автоозвучивание включено" else "Автоозвучивание выключено", Toast.LENGTH_SHORT).show()
+            }
+        }
+        header.addView(voiceToggle)
+        updateVoiceToggle()
         root.addView(header)
         status = label("Подключение к облачному ИИ…", 12f, accent)
         status.setPadding(dp(5), dp(5), dp(5), dp(8))
@@ -136,6 +151,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         root.addView(bottom)
         setContentView(root)
         if (history.length() == 0) addMessage("Абсолют", "Привет! Я Абсолют. Подключи API-ключ Pemius в настройках, и мы сможем общаться.")
+    }
+
+    private fun updateVoiceToggle() {
+        if (::voiceToggle.isInitialized) voiceToggle.text = if (autoSpeak) "🔊 Голос: ВКЛ" else "🔇 Голос: ВЫКЛ"
     }
 
     private fun addMessage(who: String, body: String): TextView {
@@ -219,7 +238,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun speakText(text: String) {
-        if (ttsReady) tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "absolute_reply")
+        val clean = text
+            .replace(Regex("(?m)^#{1,6}\\s*"), "")
+            .replace(Regex("[*_~`]"), "")
+            .replace(Regex("https?://\\S+"), "ссылка")
+            .replace(Regex("[\\uD83C-\\uDBFF][\\uDC00-\\uDFFF]|[\\u2600-\\u27BF]"), "")
+            .replace(Regex("\\s+"), " ").trim()
+        if (ttsReady && clean.isNotBlank()) tts.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "absolute_reply")
         else Toast.makeText(this, "На телефоне не найден русский голос TTS.", Toast.LENGTH_LONG).show()
     }
 
@@ -245,7 +270,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 addMessage("Абсолют", answer)
                 history.put(JSONObject().put("role", "assistant").put("content", answer))
                 persistHistory()
-                if (prefs.getBoolean("auto_speak", false)) speakText(answer)
+                if (autoSpeak) speakText(answer)
                 setStatus("Pemius • $model")
             } catch (e: Exception) {
                 messages.removeView(waiting.parent as View)
