@@ -21,6 +21,19 @@ class GitHubWorkspaceClient(private val token: String) {
         }
     }
 
+    /** Verify the exact selected repository directly; this also works with a token scoped to one repo. */
+    fun checkRepositoryAccess(repo: String): JSONObject {
+        val json = JSONObject(request("GET", "/repos/$repo"))
+        val permissions = json.optJSONObject("permissions") ?: JSONObject()
+        return JSONObject()
+            .put("full_name", json.optString("full_name"))
+            .put("default_branch", json.optString("default_branch", "main"))
+            .put("private", json.optBoolean("private"))
+            .put("can_read", true)
+            .put("can_write", permissions.optBoolean("push", false))
+            .put("permissions_reported", json.has("permissions"))
+    }
+
     fun createBranch(repo: String, branch: String, base: String): String {
         val baseJson = JSONObject(request("GET", "/repos/$repo/git/ref/heads/${enc(base)}"))
         val sha = baseJson.getJSONObject("object").getString("sha")
