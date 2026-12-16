@@ -115,6 +115,10 @@ class GitHubWorkspaceClient(private val token: String) {
         } finally { second.disconnect() }
     }
 
+    fun workflowRuns(repo: String): JSONArray =
+        JSONObject(request("GET", "/repos/$repo/actions/runs?per_page=30"))
+            .optJSONArray("workflow_runs") ?: JSONArray()
+
     fun workflowRuns(repo: String, branch: String): JSONArray =
         JSONObject(request("GET", "/repos/$repo/actions/runs?branch=${enc(branch)}&per_page=10"))
             .optJSONArray("workflow_runs") ?: JSONArray()
