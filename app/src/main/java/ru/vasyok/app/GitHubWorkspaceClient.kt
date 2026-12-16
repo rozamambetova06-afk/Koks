@@ -69,7 +69,7 @@ class GitHubWorkspaceClient(private val token: String) {
             var entry = zip.nextEntry
             while (entry != null) {
                 if (!entry.isDirectory && entry.name.endsWith(".txt", true)) {
-                    if (out.isNotEmpty()) out.append("\\n\\n")
+                    if (out.isNotEmpty()) out.append("\n\n")
                     out.append("===== ").append(entry.name).append(" =====\\n")
                     out.append(zip.readBytes().toString(Charsets.UTF_8).take(50000))
                 }
@@ -118,68 +118,6 @@ class GitHubWorkspaceClient(private val token: String) {
     fun workflowRuns(repo: String, branch: String): JSONArray =
         JSONObject(request("GET", "/repos/$repo/actions/runs?branch=${enc(branch)}&per_page=10"))
             .optJSONArray("workflow_runs") ?: JSONArray()
-
-    fun workflowJobs(repo: String, runId: Long): JSONArray =
-        JSONObject(request("GET", "/repos/$repo/actions/runs/$runId/jobs?per_page=100"))
-            .optJSONArray("jobs") ?: JSONArray()
-
-    fun jobLogs(repo: String, jobId: Long): String {
-        val bytes = downloadRedirected("/repos/$repo/actions/jobs/$jobId/logs")
-        val zip = java.util.zip.ZipInputStream(bytes.inputStream())
-        val out = StringBuilder()
-        zip.use { stream ->
-            var entry = stream.nextEntry
-            while (entry != null) {
-                if (!entry.isDirectory && entry.name.endsWith(".txt", true)) {
-                    val text = stream.readBytes().toString(Charsets.UTF_8)
-                    if (out.isNotEmpty()) out.append("\\n\\n")
-                    out.append("===== ").append(entry.name).append(" =====\\n")
-                    out.append(text.take(50000))
-                }
-                entry = stream.nextEntry
-            }
-        }
-        return out.toString().ifBlank { "Логи пока пусты или GitHub не вернул текстовые файлы." }
-    }
-
-    fun artifacts(repo: String, runId: Long): JSONArray =
-        JSONObject(request("GET", "/repos/$repo/actions/runs/$runId/artifacts?per_page=100"))
-            .optJSONObject("artifacts_root")?.optJSONArray("artifacts")
-            ?: JSONObject(request("GET", "/repos/$repo/actions/runs/$runId/artifacts?per_page=100"))
-                .optJSONArray("artifacts") ?: JSONArray()
-
-    fun downloadArtifactZip(repo: String, artifactId: Long): ByteArray =
-        downloadRedirected("/repos/$repo/actions/artifacts/$artifactId/zip")
-
-    private fun downloadRedirected(apiPath: String): ByteArray {
-        val first = (URL("https://api.github.com$apiPath").openConnection() as HttpURLConnection).apply {
-            instanceFollowRedirects = false
-            connectTimeout = 20000
-            readTimeout = 60000
-            setRequestProperty("Accept", "application/vnd.github+json")
-            setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
-            setRequestProperty("Authorization", "Bearer $token")
-        }
-        val location: String
-        try {
-            val code = first.responseCode
-            if (code !in 300..399) {
-                val detail = first.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
-                throw IllegalStateException("GitHub download ($code): ${detail.take(250)}")
-            }
-            location = first.getHeaderField("Location")
-                ?: throw IllegalStateException("GitHub не выдал ссылку на загрузку.")
-        } finally { first.disconnect() }
-        val second = (URL(location).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 20000
-            readTimeout = 120000
-            // Signed artifact URL is temporary; GitHub credentials are deliberately not forwarded.
-        }
-        return try {
-            if (second.responseCode !in 200..299) throw IllegalStateException("Не удалось скачать архив артефакта.")
-            second.inputStream.use { it.readBytes() }
-        } finally { second.disconnect() }
-    }
 
     private fun request(method: String, path: String, body: JSONObject? = null): String {
         val connection = (URL("https://api.github.com$path").openConnection() as HttpURLConnection).apply {
