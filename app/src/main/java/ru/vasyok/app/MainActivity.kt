@@ -732,12 +732,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         setStatus("Проверяю настоящий доступ к Pemius…")
                         scope.launch {
                             try {
-                                val probe = JSONArray().put(JSONObject().put("role", "user").put("content", "Ответь одним словом: готово"))
-                                withContext(Dispatchers.IO) {
-                                    PemiusClient.complete(candidate, PemiusClient.DEFAULT_MODEL, probe)
+                                val result = withContext(Dispatchers.IO) {
+                                    PemiusClient.validateKey(candidate)
                                 }
-                                setStatus("Pemius работает • GPT 6.1 Sol")
-                                Toast.makeText(this@MainActivity, "Ключ рабочий. Pemius ответил.", Toast.LENGTH_LONG).show()
+                                setStatus(result)
+                                Toast.makeText(this@MainActivity, result, Toast.LENGTH_LONG).show()
                             } catch (e: Exception) {
                                 setStatus("Pemius не прошёл проверку")
                                 Toast.makeText(this@MainActivity, e.message ?: "Проверка API не прошла.", Toast.LENGTH_LONG).show()
