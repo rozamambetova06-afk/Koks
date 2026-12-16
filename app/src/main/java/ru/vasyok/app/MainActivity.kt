@@ -1,34 +1,18 @@
 package ru.vasyok.app
 
 import android.app.Activity
-import android.app.DownloadManager
-import android.content.BroadcastReceiver
-import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
-import android.net.Uri
-import android.os.Environment
 import android.os.Bundle
 import android.graphics.Color
 import android.graphics.Typeface
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
 import android.view.Gravity
 import android.view.View
 import android.widget.*
-import dev.ffmpegkit.llama.Llama
-import dev.ffmpegkit.llama.LlamaConfig
-import dev.ffmpegkit.llama.LlamaModel
 import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
-import java.io.FileOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
-import java.security.MessageDigest
 import java.util.Locale
 
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
@@ -42,17 +26,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var ttsReady = false
     private val speechRequestCode = 731
     private var pendingMicPermission = false
-    private var localModel: LlamaModel? = null
-    private var downloadReceiverRegistered = false
-    private val downloadReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            val id = intent?.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L) ?: -1L
-            if (id == prefs.getLong("model_download_id", -2L)) handleDownloadResult(id)
-        }
-    }
-    private val downloadedModelFile: File by lazy {
-        File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir, modelFile.name)
-    }
     private val history = JSONArray()
     private val bg = Color.rgb(13, 18, 29)
     private val panel = Color.rgb(24, 32, 47)
@@ -62,24 +35,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private val primaryText = Color.rgb(239, 244, 252)
     private val secondaryText = Color.rgb(157, 174, 197)
 
-    private val modelFile: File by lazy {
-        File(File(filesDir, "models"), "qwen2.5-0.5b-instruct-q4_k_m.gguf")
-    }
-    private val modelUrl = "https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf"
-    private val modelSha256 = "6eb923e7d26e9cea28811e1a8e852009b21242fb157b26149d3b188f3a8c8653"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         tts = TextToSpeech(this, this)
         showChat()
         restoreHistory()
-        registerDownloadReceiver()
         when {
             SecureApiKeyStore.read(this).isNotBlank() -> setStatus("Облачный мозг Pemius подключён • можно общаться")
-            modelFile.exists() && modelFile.length() > 300_000_000L -> loadLocalModel()
-            downloadedModelFile.exists() && downloadedModelFile.length() > 300_000_000L -> verifyAndInstallDownloadedModel()
-            prefs.contains("model_download_id") -> refreshDownloadStatus()
-            else -> setStatus("Подключи Pemius API в настройках или используй локальную модель.")
+            else -> setStatus("Подключи Pemius API в настройках")
         }
     }
 
@@ -123,7 +87,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
         header.addView(settings)
         root.addView(header)
-        status = label("Подготовка локальной нейросети…", 12f, accent)
+        status = label("Подключение к облачному ИИ…", 12f, accent)
         status.setPadding(dp(5), dp(5), dp(5), dp(8))
         root.addView(status)
         val scroll = ScrollView(this)
@@ -171,7 +135,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         bottom.addView(send, LinearLayout.LayoutParams(dp(52), dp(46)))
         root.addView(bottom)
         setContentView(root)
-        addMessage("Абсолют", "Я — локальная версия Абсолюта. Моя модель работает прямо на телефоне; после загрузки файла интернет для ответов не нужен.")
+        if (history.length() == 0) addMessage("Абсолют", "Привет! Я Абсолют. Подключи API-ключ Pemius в настройках, и мы сможем общаться.")
     }
 
     private fun addMessage(who: String, body: String): TextView {
@@ -263,155 +227,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (::status.isInitialized) status.text = text
     }
 
-    private fun registerDownloadReceiver() {
-        val filter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(downloadReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            @Suppress("DEPRECATION")
-            registerReceiver(downloadReceiver, filter)
-        }
-        downloadReceiverRegistered = true
-    }
-
-    private fun downloadAndLoadModel() {
-        val manager = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
-        val existingId = prefs.getLong("model_download_id", -1L)
-        if (existingId != -1L) {
-            manager.query(DownloadManager.Query().setFilterById(existingId))?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val state = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
-                    if (state == DownloadManager.STATUS_PENDING || state == DownloadManager.STATUS_RUNNING || state == DownloadManager.STATUS_PAUSED) {
-                        setStatus("Загрузка модели уже идёт в фоне. Можно свернуть Абсолют.")
-                        return
-                    }
-                }
-            }
-        }
-        android.app.AlertDialog.Builder(this)
-            .setTitle("Скачать нейросеть?")
-            .setMessage("Размер около 398 МБ. Разрешить загрузку через мобильный интернет? Android продолжит её в фоне, даже если свернуть приложение. Возможен расход мобильного трафика.")
-            .setNegativeButton("Позже", null)
-            .setPositiveButton("Скачать") { _, _ ->
-                try {
-                    if (downloadedModelFile.exists()) downloadedModelFile.delete()
-                    val request = DownloadManager.Request(Uri.parse(modelUrl))
-                        .setTitle("Абсолют — загрузка нейросети")
-                        .setDescription("Загружается модель Qwen (~398 МБ). Загрузка продолжится в фоне.")
-                        .setAllowedNetworkTypes(DownloadManager.Request.NETWORK_WIFI or DownloadManager.Request.NETWORK_MOBILE)
-                        .setAllowedOverMetered(true)
-                        .setAllowedOverRoaming(false)
-                        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                        .setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, modelFile.name)
-                    val id = manager.enqueue(request)
-                    prefs.edit().putLong("model_download_id", id).apply()
-                    setStatus("Загрузка началась. Можно свернуть приложение — Android продолжит её в фоне.")
-                    send.isEnabled = true
-                } catch (e: Exception) {
-                    setStatus("Не удалось начать загрузку: ${e.message ?: "ошибка"}")
-                }
-            }
-            .show()
-    }
-
-    private fun refreshDownloadStatus() {
-        val id = prefs.getLong("model_download_id", -1L)
-        if (id == -1L) {
-            setStatus("Нажми отправить сообщение, чтобы скачать модель (~398 МБ).")
-            return
-        }
-        val manager = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
-        manager.query(DownloadManager.Query().setFilterById(id))?.use { cursor ->
-            if (!cursor.moveToFirst()) {
-                prefs.edit().remove("model_download_id").apply()
-                setStatus("Загрузка не найдена. Нажми отправить сообщение, чтобы начать заново.")
-                return
-            }
-            when (cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))) {
-                DownloadManager.STATUS_SUCCESSFUL -> verifyAndInstallDownloadedModel()
-                DownloadManager.STATUS_FAILED -> {
-                    val reason = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
-                    prefs.edit().remove("model_download_id").apply()
-                    setStatus("Загрузка не удалась (код $reason). Нажми отправить сообщение для повтора.")
-                }
-                DownloadManager.STATUS_PAUSED -> setStatus("Загрузка приостановлена Android. Она продолжится, когда сеть станет доступна.")
-                else -> setStatus("Нейросеть загружается в фоне. Следи за уведомлением Android.")
-            }
-        }
-    }
-
-    private fun handleDownloadResult(id: Long) {
-        val manager = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
-        manager.query(DownloadManager.Query().setFilterById(id))?.use { cursor ->
-            if (!cursor.moveToFirst()) return
-            when (cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))) {
-                DownloadManager.STATUS_SUCCESSFUL -> verifyAndInstallDownloadedModel()
-                DownloadManager.STATUS_FAILED -> {
-                    val reason = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
-                    prefs.edit().remove("model_download_id").apply()
-                    setStatus("Загрузка не удалась (код $reason). Нажми отправить сообщение для повтора.")
-                }
-            }
-        }
-    }
-
-    private fun verifyAndInstallDownloadedModel() {
-        send.isEnabled = false
-        setStatus("Проверяю загруженную нейросеть…")
-        scope.launch {
-            try {
-                withContext(Dispatchers.IO) {
-                    val digest = MessageDigest.getInstance("SHA-256")
-                    downloadedModelFile.inputStream().use { stream ->
-                        val buffer = ByteArray(1024 * 1024)
-                        while (true) {
-                            val n = stream.read(buffer)
-                            if (n < 0) break
-                            digest.update(buffer, 0, n)
-                        }
-                    }
-                    val hash = digest.digest().joinToString("") { "%02x".format(it) }
-                    if (hash != modelSha256) error("Проверка целостности не пройдена. Повтори загрузку.")
-                    modelFile.parentFile?.mkdirs()
-                    downloadedModelFile.copyTo(modelFile, overwrite = true)
-                }
-                prefs.edit().remove("model_download_id").apply()
-                loadLocalModel()
-            } catch (e: Exception) {
-                send.isEnabled = true
-                setStatus("Ошибка проверки модели: ${e.message ?: "неизвестно"}. Попробуй скачать заново.")
-            }
-        }
-    }
-
-    private fun loadLocalModel() {
-        if (localModel != null) {
-            setStatus("Нейросеть готова • офлайн")
-            send.isEnabled = true
-            return
-        }
-        send.isEnabled = false
-        setStatus("Запускаю нейросеть на телефоне…")
-        scope.launch {
-            try {
-                localModel = withContext(Dispatchers.IO) {
-                    Llama.loadModel(
-                        modelPath = modelFile.absolutePath,
-                        config = LlamaConfig(contextSize = 2048, threads = 4)
-                    )
-                }
-                setStatus("Нейросеть готова • можно общаться без интернета")
-                if (input.text.toString().isNotBlank()) sendMessage()
-            } catch (e: OutOfMemoryError) {
-                setStatus("Телефону не хватило свободной памяти для запуска модели.")
-            } catch (e: Exception) {
-                setStatus("Ошибка запуска модели: ${e.message ?: "неизвестно"}")
-            } finally {
-                send.isEnabled = true
-            }
-        }
-    }
-
     private fun sendCloudMessage(prompt: String, apiKey: String) {
         addMessage("Ты", prompt)
         history.put(JSONObject().put("role", "user").put("content", prompt))
@@ -420,7 +235,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         send.isEnabled = false
         val waiting = addMessage("Абсолют", "Подключаюсь к облачной нейросети…")
         val historySnapshot = JSONArray(history.toString())
-        val model = prefs.getString("pemius_model", PemiusClient.DEFAULT_MODEL) ?: PemiusClient.DEFAULT_MODEL
+        val model = PemiusClient.DEFAULT_MODEL
         scope.launch {
             try {
                 val answer = withContext(Dispatchers.IO) {
@@ -446,52 +261,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val prompt = input.text.toString().trim()
         if (prompt.isEmpty()) return
         val cloudKey = SecureApiKeyStore.read(this)
-        if (cloudKey.isNotBlank()) {
-            sendCloudMessage(prompt, cloudKey)
+        if (cloudKey.isBlank()) {
+            showInfo()
+            Toast.makeText(this, "Сначала добавь API-ключ Pemius в настройках.", Toast.LENGTH_LONG).show()
             return
         }
-        if (localModel == null) {
-            setStatus("Подготавливаю нейросеть. Сообщение отправится автоматически после запуска.")
-            if (modelFile.exists()) loadLocalModel() else downloadAndLoadModel()
-            return
-        }
-        addMessage("Ты", prompt)
-        history.put(JSONObject().put("role", "user").put("content", prompt))
-        persistHistory()
-        input.setText("")
-        send.isEnabled = false
-        val waiting = addMessage("Абсолют", "Думаю…")
-        scope.launch {
-            try {
-                val recent = StringBuilder()
-                val start = (history.length() - 8).coerceAtLeast(0)
-                for (i in start until history.length()) {
-                    val item = history.getJSONObject(i)
-                    recent.append(if (item.optString("role") == "user") "Пользователь: " else "Абсолют: ")
-                    recent.append(item.optString("content")).append("\n")
-                }
-                val result = withContext(Dispatchers.IO) {
-                    Llama.complete(
-                        localModel!!,
-                        prompt = recent.toString() + "Абсолют:",
-                        systemPrompt = "Тебя зовут Абсолют. Ты личный помощник. Отвечай по-русски, естественно, доброжелательно, честно и по делу. Не выдумывай факты. Если не знаешь — скажи. Учитывай предыдущие сообщения диалога.",
-                        maxTokens = 256
-                    )
-                }
-                val answer = result.text.trim().ifBlank { "Не получилось сформировать ответ. Попробуй спросить иначе." }
-                messages.removeView(waiting.parent as View)
-                addMessage("Абсолют", answer)
-                history.put(JSONObject().put("role", "assistant").put("content", answer))
-                persistHistory()
-                if (prefs.getBoolean("auto_speak", false)) speakText(answer)
-            } catch (e: OutOfMemoryError) {
-                messages.removeView(waiting.parent as View)
-                addMessage("Абсолют", "Не хватило оперативной памяти. Закрой другие приложения и попробуй снова.")
-            } catch (e: Exception) {
-                messages.removeView(waiting.parent as View)
-                addMessage("Абсолют", "Ошибка локальной модели: ${e.message ?: "неизвестно"}")
-            } finally { send.isEnabled = true }
-        }
+        sendCloudMessage(prompt, cloudKey)
     }
 
     private fun restoreHistory() {
@@ -517,9 +292,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setSingleLine(true)
         }
         val modelInput = EditText(this).apply {
-            hint = "ID модели, например gpt-6-luna"
+            hint = "GPT 6.1 Sol"
             setSingleLine(true)
-            setText(prefs.getString("pemius_model", PemiusClient.DEFAULT_MODEL))
+            setText(PemiusClient.DEFAULT_MODEL)
         }
         val fields = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -539,14 +314,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val key = keyInput.text.toString().trim()
-                val model = modelInput.text.toString().trim().ifBlank { PemiusClient.DEFAULT_MODEL }
                 if (key.isNotBlank()) SecureApiKeyStore.save(this, key)
-                prefs.edit().putString("pemius_model", model).apply()
                 if (SecureApiKeyStore.read(this).isNotBlank()) {
-                    setStatus("Pemius подключён • отправь сообщение")
+                    setStatus("Pemius подключён • GPT 6.1 Sol")
                     Toast.makeText(this, "Настройки облачного ИИ сохранены.", Toast.LENGTH_SHORT).show()
                 } else {
-                    setStatus("API-ключ не задан • локальная модель доступна отдельно")
+                    setStatus("API-ключ не задан")
                 }
                 dialog.dismiss()
             }
@@ -561,11 +334,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     override fun onDestroy() {
-        if (downloadReceiverRegistered) {
-            try { unregisterReceiver(downloadReceiver) } catch (_: Exception) { }
-        }
         scope.cancel()
-        localModel?.let { model -> CoroutineScope(Dispatchers.IO).launch { Llama.releaseModel(model) } }
         if (::tts.isInitialized) {
             tts.stop()
             tts.shutdown()
