@@ -22,6 +22,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private val prefs by lazy { getSharedPreferences("absolute_local", MODE_PRIVATE) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var messages: LinearLayout
+    private lateinit var chatScroll: ScrollView
+    private var followLatestMessage = true
     private lateinit var input: EditText
     private lateinit var send: Button
     private lateinit var status: TextView
@@ -143,18 +145,25 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         status.setPadding(dp(5), dp(2), dp(5), dp(7))
         root.addView(status)
 
-        val scroll = ScrollView(this).apply {
+        chatScroll = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
             setPadding(0, dp(2), 0, dp(8))
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            // A deliberate touch means the user wants to inspect/scroll older messages.
+            setOnTouchListener { _, event ->
+                if (event.action == android.view.MotionEvent.ACTION_DOWN) {
+                    followLatestMessage = false
+                }
+                false
+            }
         }
         messages = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(1), dp(3), dp(1), dp(8))
         }
-        scroll.addView(messages, ScrollView.LayoutParams(-1, -2))
-        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        chatScroll.addView(messages, ScrollView.LayoutParams(-1, -2))
+        root.addView(chatScroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -525,6 +534,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             cornerRadius = dp(18).toFloat()
         }
         messages.addView(wrap, lp)
+        // Keep the newest message in view while following is enabled.
+        chatScroll.post {
+            if (followLatestMessage) chatScroll.fullScroll(View.FOCUS_DOWN)
+        }
         return content
     }
 
@@ -633,6 +646,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun sendMessage() {
         val prompt = input.text.toString().trim()
         if (prompt.isEmpty()) return
+        // Sending a new message explicitly resumes automatic following.
+        followLatestMessage = true
         val cloudKey = SecureApiKeyStore.read(this)
         if (cloudKey.isBlank()) {
             showInfo()
