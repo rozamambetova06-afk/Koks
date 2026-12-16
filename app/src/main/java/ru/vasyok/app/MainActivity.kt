@@ -92,8 +92,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setPadding(dp(4), dp(2), dp(4), dp(8))
         }
         val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        brand.addView(label("Васёк", 23f, primaryText, true))
-        brand.addView(label("личный ИИ-помощник", 11f, secondaryText))
+        brand.addView(label("Абсолют", 23f, primaryText, true))
+        brand.addView(label("персональный ИИ-помощник", 11f, secondaryText))
         header.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
         val settings = Button(this).apply {
             text = "⚙"
@@ -119,7 +119,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setBackgroundColor(panel)
         }
         input = EditText(this).apply {
-            hint = "Сообщение Васе…"
+            hint = "Сообщение Абсолюту…"
             textSize = 15f
             setTextColor(primaryText)
             setHintTextColor(secondaryText)
@@ -141,7 +141,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         bottom.addView(send, LinearLayout.LayoutParams(dp(52), dp(46)))
         root.addView(bottom)
         setContentView(root)
-        addMessage("Васёк", "Привет! Я на связи. Подключён к GigaChat. Настрой голос в ⚙.")
+        addMessage("Абсолют", "Привет! Я на связи. Подключён к GigaChat. Настрой голос в ⚙.")
     }
 
     private fun addMessage(who: String, body: String): TextView {
@@ -238,7 +238,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         box.addView(label("Качество голоса зависит от установленного движка синтеза речи Android. Можно установить более естественный русский голос в настройках телефона.", 11f, secondaryText))
 
         android.app.AlertDialog.Builder(this)
-            .setTitle("Настройки Васи")
+            .setTitle("Настройки Абсолюта")
             .setView(ScrollView(this).apply { addView(box) })
             .setPositiveButton("Сохранить") { _, _ ->
                 val speechRate = 0.65f + rate.progress / 100f * 0.7f
@@ -305,7 +305,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (prompt.isEmpty()) return
         val authKey = prefs.getString("giga_auth_key", "") ?: ""
         if (authKey.isBlank()) {
-            addMessage("Васёк", "Сначала добавь Authorization Key GigaChat в настройках.")
+            addMessage("Абсолют", "Сначала добавь Authorization Key GigaChat в настройках.")
             return
         }
         addMessage("Ты", prompt)
@@ -314,7 +314,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val model = prefs.getString("giga_model", "GigaChat-3-Ultra") ?: "GigaChat-3-Ultra"
         input.setText("")
         send.isEnabled = false
-        val waiting = addMessage("Васёк", "Подключаюсь к GigaChat…")
+        val waiting = addMessage("Абсолют", "Подключаюсь к GigaChat…")
         thread {
             var answer = ""
             var error = ""
@@ -330,7 +330,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     setRequestProperty("Accept", "application/json")
                 }
                 try {
-                    val systemPrompt = "Тебя зовут Васёк. Ты личный помощник пользователя. Отвечай по-русски, дружелюбно, естественно, компактно и по делу. Используй короткие абзацы и списки, не растягивай ответы. В словах, где ударение может быть неоднозначным или влияет на смысл, ставь знак ударения над гласной (Unicode combining acute accent U+0301), например: зво́нит, краси́вее. Не расставляй ударения во всех словах подряд."
+                    val systemPrompt = "Тебя зовут Абсолют. Ты личный помощник пользователя. Отвечай по-русски, дружелюбно, естественно, компактно и по делу. Используй короткие абзацы и списки, не растягивай ответы. В словах, где ударение может быть неоднозначным или влияет на смысл, ставь знак ударения над гласной (Unicode combining acute accent U+0301), например: зво́нит, краси́вее. Не расставляй ударения во всех словах подряд."
                     val msgs = JSONArray().put(JSONObject().put("role", "system").put("content", systemPrompt))
                     for (i in 0 until historySnapshot.length()) msgs.put(historySnapshot.getJSONObject(i))
                     val payload = JSONObject().put("model", model).put("messages", msgs).put("stream", false).put("repetition_penalty", 1)
@@ -343,10 +343,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 messages.removeView(waiting.parent as View)
                 if (error.isEmpty()) {
                     history.put(JSONObject().put("role", "assistant").put("content", answer))
-                    addMessage("Васёк", answer)
+                    addMessage("Абсолют", answer)
                     if (prefs.getBoolean("auto_speak", false)) speakText(answer)
                 } else {
-                    addMessage("Васёк", "Не удалось получить ответ от GigaChat. $error")
+                    addMessage("Абсолют", "Не удалось получить ответ от GigaChat. $error")
                 }
                 send.isEnabled = true
             }
