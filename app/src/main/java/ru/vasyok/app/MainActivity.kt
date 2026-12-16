@@ -3,6 +3,8 @@ package ru.vasyok.app
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.graphics.Color
 import android.graphics.Typeface
 import android.speech.RecognizerIntent
@@ -27,6 +29,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var autoSpeak = false
     private lateinit var voiceToggle: Button
     private val speechRequestCode = 731
+    private val photoRequestCode = 732
+    private val videoRequestCode = 733
+    private val fileRequestCode = 734
+    private val attachments = mutableListOf<Uri>()
+    private lateinit var attachmentSummary: TextView
     private var pendingMicPermission = false
     private val history = JSONArray()
     private val bg = Color.rgb(13, 18, 29)
@@ -112,6 +119,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
         scroll.addView(messages)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        attachmentSummary = label("", 11f, accent)
+        attachmentSummary.setPadding(dp(8), dp(3), dp(8), dp(5))
+        attachmentSummary.visibility = View.GONE
+        root.addView(attachmentSummary)
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -145,8 +156,18 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setBackgroundColor(Color.rgb(48, 112, 184))
             setOnClickListener { sendMessage() }
         }
+        val attach = Button(this).apply {
+            text = "+"
+            textSize = 25f
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.rgb(65, 83, 112))
+            contentDescription = "Прикрепить фото, видео или файл"
+            setOnClickListener { showAttachmentOptions() }
+        }
+        bottom.addView(attach, LinearLayout.LayoutParams(dp(48), dp(46)))
         bottom.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
-        bottom.addView(mic, LinearLayout.LayoutParams(dp(52), dp(46)))
+        bottom.addView(mic, LinearLayout.LayoutParams(dp(48), dp(46)))
         bottom.addView(send, LinearLayout.LayoutParams(dp(52), dp(46)))
         root.addView(bottom)
         setContentView(root)
@@ -184,6 +205,71 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         lp.setMargins(0, dp(4), 0, dp(4))
         messages.addView(wrap, lp)
         return content
+    }
+
+    private fun showAttachmentOptions() {
+        val options = arrayOf("📷  Фото", "🎬  Видео", "📎  Документы и другие файлы")
+        android.app.AlertDialog.Builder(this).setTitle("Что прикрепить?")
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> openAttachmentPicker("image/*", photoRequestCode)
+                    1 -> openAttachmentPicker("video/*", videoRequestCode)
+                    2 -> openAttachmentPicker("*/*", fileRequestCode)
+                }
+            }.show()
+    }
+
+    private fun openAttachmentPicker(mime: String, requestCode: Int) {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = mime
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        try { startActivityForResult(intent, requestCode) }
+        catch (_: Exception) { Toast.makeText(this, "Не удалось открыть выбор файлов.", Toast.LENGTH_LONG).show() }
+    }
+
+    private fun displayName(uri: Uri): String {
+        var name = uri.lastPathSegment ?: "Вложение"
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (index >= 0) name = cursor.getString(index) ?: name
+            }
+        }
+        return name
+    }
+
+    private fun addAttachments(data: Intent?) {
+        val picked = linkedSetOf<Uri>()
+        data?.data?.let { picked.add(it) }
+        data?.clipData?.let { clip -> for (i in 0 until clip.itemCount) picked.add(clip.getItemAt(i).uri) }
+        for (uri in picked) {
+            try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            catch (_: Exception) { }
+            if (!attachments.contains(uri)) attachments.add(uri)
+        }
+        updateAttachmentSummary()
+    }
+
+    private fun updateAttachmentSummary() {
+        if (!::attachmentSummary.isInitialized) return
+        if (attachments.isEmpty()) {
+            attachmentSummary.visibility = View.GONE
+            attachmentSummary.text = ""
+        } else {
+            attachmentSummary.visibility = View.VISIBLE
+            attachmentSummary.text = "📎 " + attachments.size + " влож. • " +
+                attachments.joinToString { displayName(it) }.take(220) + "   ×"
+            attachmentSummary.setOnClickListener {
+                android.app.AlertDialog.Builder(this).setTitle("Прикреплённые файлы")
+                    .setMessage(attachments.mapIndexed { i, uri -> (i + 1).toString() + ". " + displayName(uri) }.joinToString("\\n"))
+                    .setPositiveButton("Оставить", null)
+                    .setNegativeButton("Убрать все") { _, _ -> attachments.clear(); updateAttachmentSummary() }
+                    .show()
+            }
+        }
     }
 
     private fun startVoiceInput() {
@@ -228,6 +314,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     @Deprecated("Deprecated in Android, retained for compatibility")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode == RESULT_OK && requestCode in photoRequestCode..fileRequestCode) {
+            addAttachments(data)
+            return
+        }
         if (requestCode == speechRequestCode && resultCode == RESULT_OK) {
             val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
             if (!spoken.isNullOrBlank()) {
@@ -283,8 +373,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun sendMessage() {
-        val prompt = input.text.toString().trim()
-        if (prompt.isEmpty()) return
+        val typedPrompt = input.text.toString().trim()
+        if (typedPrompt.isEmpty() && attachments.isEmpty()) return
+        val attachmentNames = attachments.map { displayName(it) }
+        val prompt = buildString {
+            append(typedPrompt)
+            if (attachmentNames.isNotEmpty()) {
+                if (isNotEmpty()) append("\\n\\n")
+                append("Прикреплённые файлы (пока доступны в чате как список, содержимое ещё не передаётся модели): ")
+                append(attachmentNames.joinToString(", "))
+            }
+        }
         val cloudKey = SecureApiKeyStore.read(this)
         if (cloudKey.isBlank()) {
             showInfo()
@@ -292,6 +391,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             return
         }
         sendCloudMessage(prompt, cloudKey)
+        attachments.clear()
+        updateAttachmentSummary()
     }
 
     private fun restoreHistory() {
