@@ -280,16 +280,19 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             GitHubWorkspaceClient(token).checkRepositoryAccess("rozamambetova06-afk/Koks")
                         }
                         val canWrite = access.optBoolean("can_write", false)
-                        setStatus(if (canWrite) "GitHub подключён • Koks: чтение и запись" else "GitHub подключён • Koks: только чтение")
+                        val writeKnown = access.optBoolean("write_permission_known", false)
+                        setStatus(if (canWrite) "GitHub подключён • Koks: чтение и запись" else if (writeKnown) "GitHub подключён • Koks: только чтение" else "GitHub подключён • права записи проверятся при первом изменении")
                         val message = buildString {
                             append("Проект: ").append(access.optString("full_name")).append("\n")
                             append("Ветка: ").append(access.optString("default_branch")).append("\n")
                             append("Чтение: есть\n")
-                            append("Запись файлов: ").append(if (canWrite) "есть" else "не подтверждена").append("\n\n")
+                            append("Запись файлов: ").append(if (canWrite) "подтверждена" else if (writeKnown) "GitHub сообщил, что записи нет" else "не удалось определить по метаданным токена").append("\n\n")
                             if (canWrite) {
                                 append("Подключение готово. Абсолют сможет читать файлы и создавать изменения в отдельной рабочей ветке.")
+                            } else if (writeKnown) {
+                                append("Токен принят, но GitHub сообщил об отсутствии права записи. В настройках токена включи Contents — Read and write.")
                             } else {
-                                append("Ключ принят, но GitHub не подтвердил право записи. Открой настройки токена и включи Contents — Read and write.")
+                                append("Токен принят и проект доступен. GitHub не передал сведения о праве записи — это не означает, что токен только для чтения. При первой попытке создать рабочую ветку приложение покажет точную ошибку, если прав не хватает. Нужны Contents — Read and write; Actions — Read and write; Pull requests — Read and write.")
                             }
                         }
                         android.app.AlertDialog.Builder(this@MainActivity)
@@ -324,7 +327,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 val gh = GitHubWorkspaceClient(token)
                 val repos = withContext(Dispatchers.IO) { gh.listRepositories() }
                 if (repos.isEmpty()) {
-                    Toast.makeText(this@MainActivity, "В подключённом аккаунте не найдено репозиториев.", Toast.LENGTH_LONG).show()
+                    // Fine-grained tokens can be restricted to a single selected repository.
+                    showRepositoryBuilds("rozamambetova06-afk/Koks")
                     return@launch
                 }
                 val labels = repos.map { "${it.fullName} • ${it.defaultBranch}" }.toTypedArray()
@@ -333,8 +337,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     .setItems(labels) { _, which -> showRepositoryBuilds(repos[which].fullName) }
                     .setNegativeButton("Закрыть", null).show()
             } catch (e: Exception) {
-                setStatus("GitHub • ошибка загрузки проектов")
-                Toast.makeText(this@MainActivity, e.message ?: "Не удалось получить репозитории", Toast.LENGTH_LONG).show()
+                // A repository-scoped fine-grained token may not expose /user/repos.
+                setStatus("GitHub • открываю подключённый Koks")
+                showRepositoryBuilds("rozamambetova06-afk/Koks")
             }
         }
     }
