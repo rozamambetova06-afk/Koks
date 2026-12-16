@@ -85,6 +85,12 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Setup Gradle
+        if: steps.detect.outputs.android == 'true'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
       - name: Build Android and run unit tests
         if: steps.detect.outputs.android == 'true'
         shell: bash
