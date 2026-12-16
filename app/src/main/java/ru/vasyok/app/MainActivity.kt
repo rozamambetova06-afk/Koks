@@ -95,6 +95,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setOnClickListener { showGitHubConnectDialog() }
         }
         header.addView(githubButton)
+        val memoryButton = Button(this).apply {
+            text = "Память"
+            isAllCaps = false
+            textSize = 12f
+            setOnClickListener { showMemoryEditor() }
+        }
+        header.addView(memoryButton)
         voiceToggle = Button(this).apply {
             isAllCaps = false
             textSize = 12f
@@ -327,7 +334,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         scope.launch {
             try {
                 val answer = withContext(Dispatchers.IO) {
-                    PemiusClient.complete(apiKey, model, historySnapshot)
+                    AgentRuntime.complete(
+                        context = this@MainActivity,
+                        apiKey = apiKey,
+                        model = model,
+                        history = historySnapshot,
+                        memory = LocalMemoryStore.read(this@MainActivity)
+                    )
                 }
                 messages.removeView(waiting.parent as View)
                 addMessage("Абсолют", answer)
@@ -371,6 +384,37 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun persistHistory() {
         prefs.edit().putString("history", history.toString()).apply()
+    }
+
+    private fun showMemoryEditor() {
+        val editor = EditText(this).apply {
+            setText(LocalMemoryStore.read(this@MainActivity))
+            hint = "Цели, предпочтения, проекты и важные договорённости…"
+            minLines = 8
+            maxLines = 16
+            gravity = Gravity.TOP
+            setTextColor(primaryText)
+            setHintTextColor(secondaryText)
+        }
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(8), dp(18), dp(4))
+            addView(label("Эти заметки будут добавляться к контексту ИИ при каждом запросе.", 12f, secondaryText))
+            addView(editor, LinearLayout.LayoutParams(-1, dp(220)))
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Память Абсолюта")
+            .setView(wrap)
+            .setPositiveButton("Сохранить") { _, _ ->
+                LocalMemoryStore.save(this, editor.text.toString())
+                Toast.makeText(this, "Память сохранена на устройстве.", Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("Очистить") { _, _ ->
+                LocalMemoryStore.clear(this)
+                Toast.makeText(this, "Память очищена.", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Закрыть", null)
+            .show()
     }
 
     private fun showInfo() {
