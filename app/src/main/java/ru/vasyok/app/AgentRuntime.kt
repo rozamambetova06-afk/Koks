@@ -148,6 +148,7 @@ object AgentRuntime {
             doOutput = true
             setRequestProperty("Authorization", "Bearer $apiKey")
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            setRequestProperty("Idempotency-Key", UUID.randomUUID().toString())
             // Pemius requires an idempotency key on every paid request.
             setRequestProperty("Idempotency-Key", UUID.randomUUID().toString())
         }
