@@ -10,6 +10,9 @@ import android.speech.tts.TextToSpeech
 import android.view.Gravity
 import android.view.View
 import android.widget.*
+import android.content.ContentValues
+import android.os.Build
+import android.provider.MediaStore
 import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
@@ -95,6 +98,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setOnClickListener { showGitHubConnectDialog() }
         }
         header.addView(githubButton)
+        val buildsButton = Button(this).apply {
+            text = "Сборки"
+            isAllCaps = false
+            textSize = 12f
+            setOnClickListener { showBuilds() }
+        }
+        header.addView(buildsButton)
         val memoryButton = Button(this).apply {
             text = "Память"
             isAllCaps = false
@@ -221,6 +231,170 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
         }
         dialog.show()
+    }
+
+    private fun showBuilds() {
+        val token = SecureGitHubTokenStore.read(this)
+        if (token.isBlank()) {
+            Toast.makeText(this, "Сначала подключи GitHub.", Toast.LENGTH_LONG).show()
+            showGitHubConnectDialog()
+            return
+        }
+        setStatus("Загружаю историю сборок…")
+        scope.launch {
+            try {
+                val gh = GitHubWorkspaceClient(token)
+                val runs = withContext(Dispatchers.IO) { gh.workflowRuns("rozamambetova06-afk/Koks", "feature/absolute-agent-foundation") }
+                val entries = (0 until runs.length()).map { i ->
+                    val item = runs.getJSONObject(i)
+                    val title = item.optString("display_title", item.optString("name", "Сборка"))
+                    val state = item.optString("conclusion").takeIf { it.isNotBlank() } ?: item.optString("status")
+                    "$title • #${item.optInt("run_number")} • $state"
+                }.toTypedArray()
+                setStatus("GitHub • сборок найдено: ${entries.size}")
+                if (entries.isEmpty()) {
+                    android.app.AlertDialog.Builder(this@MainActivity).setTitle("Сборки")
+                        .setMessage("Для выбранной ветки пока нет запусков GitHub Actions.")
+                        .setPositiveButton("Закрыть", null).show()
+                    return@launch
+                }
+                android.app.AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Сборки • выбери запуск")
+                    .setItems(entries) { _, which -> showBuildDetails(runs.getJSONObject(which)) }
+                    .setNegativeButton("Закрыть", null).show()
+            } catch (e: Exception) {
+                setStatus("GitHub • ошибка загрузки сборок")
+                Toast.makeText(this@MainActivity, e.message ?: "Не удалось получить сборки", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun showBuildDetails(run: JSONObject) {
+        val runId = run.optLong("id")
+        val runUrl = run.optString("html_url")
+        val title = run.optString("display_title", "Сборка")
+        val gh = GitHubWorkspaceClient(SecureGitHubTokenStore.read(this))
+        val choices = arrayOf("Просмотреть шаги и логи", "Скачать APK из этой сборки", "Открыть сборку на GitHub")
+        android.app.AlertDialog.Builder(this).setTitle("$title • #${run.optInt("run_number")}")
+            .setItems(choices) { _, which ->
+                when (which) {
+                    0 -> showBuildJobs(gh, runId)
+                    1 -> downloadBuildApk(gh, runId)
+                    2 -> if (runUrl.isNotBlank()) startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(runUrl)))
+                }
+            }.setNegativeButton("Назад", null).show()
+    }
+
+    private fun showBuildJobs(gh: GitHubWorkspaceClient, runId: Long) {
+        setStatus("Загружаю шаги сборки…")
+        scope.launch {
+            try {
+                val jobs = withContext(Dispatchers.IO) { gh.workflowJobs("rozamambetova06-afk/Koks", runId) }
+                val labels = (0 until jobs.length()).map { i ->
+                    val job = jobs.getJSONObject(i)
+                    "${job.optString("name")} • ${job.optString("conclusion").ifBlank { job.optString("status") }}"
+                }.toTypedArray()
+                if (labels.isEmpty()) {
+                    Toast.makeText(this@MainActivity, "GitHub пока не вернул шаги сборки.", Toast.LENGTH_LONG).show()
+                    return@launch
+                }
+                android.app.AlertDialog.Builder(this@MainActivity).setTitle("Шаги сборки • нажми для логов")
+                    .setItems(labels) { _, which ->
+                        val job = jobs.getJSONObject(which)
+                        val jobId = job.optLong("id")
+                        setStatus("Загружаю логи: ${job.optString("name")}…")
+                        scope.launch {
+                            try {
+                                val logs = withContext(Dispatchers.IO) {
+                                    gh.jobLogs("rozamambetova06-afk/Koks", jobId)
+                                }
+                                setStatus("Логи загружены")
+                                val view = TextView(this@MainActivity).apply {
+                                    text = logs
+                                    textSize = 12f
+                                    setTextColor(primaryText)
+                                    setTextIsSelectable(true)
+                                    setPadding(dp(16), dp(12), dp(16), dp(12))
+                                }
+                                val scroll = ScrollView(this@MainActivity).apply { addView(view) }
+                                android.app.AlertDialog.Builder(this@MainActivity).setTitle("Логи сборки")
+                                    .setView(scroll).setPositiveButton("Закрыть", null).show()
+                            } catch (e: Exception) {
+                                Toast.makeText(this@MainActivity, e.message ?: "Не удалось загрузить логи", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }.setNegativeButton("Закрыть", null).show()
+            } catch (e: Exception) {
+                Toast.makeText(this@MainActivity, e.message ?: "Не удалось получить шаги", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun downloadBuildApk(gh: GitHubWorkspaceClient, runId: Long) {
+        setStatus("Ищу APK в артефактах сборки…")
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    val artifacts = gh.artifacts("rozamambetova06-afk/Koks", runId)
+                    var apk: ByteArray? = null
+                    for (i in 0 until artifacts.length()) {
+                        val item = artifacts.getJSONObject(i)
+                        if (item.optBoolean("expired")) continue
+                        val archive = gh.downloadArtifactZip("rozamambetova06-afk/Koks", item.getLong("id"))
+                        java.util.zip.ZipInputStream(archive.inputStream()).use { zip ->
+                            var entry = zip.nextEntry
+                            while (entry != null && apk == null) {
+                                if (!entry.isDirectory && entry.name.endsWith(".apk", true)) apk = zip.readBytes()
+                                entry = zip.nextEntry
+                            }
+                        }
+                        if (apk != null) break
+                    }
+                    apk ?: throw IllegalStateException("В этой сборке не найден APK. Возможно, workflow сохранил только исходники или артефакт уже истёк.")
+                }
+                val uri = saveApkToDownloads(result)
+                setStatus("APK сохранён в папку Загрузки/Absolute")
+                android.app.AlertDialog.Builder(this@MainActivity).setTitle("APK скачан")
+                    .setMessage("Файл сохранён в Загрузки/Absolute/app-debug.apk. Теперь его можно открыть через файловый менеджер и установить.")
+                    .setPositiveButton("Открыть файл") { _, _ ->
+                        try {
+                            startActivity(Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(uri, "application/vnd.android.package-archive")
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            })
+                        } catch (_: Exception) {
+                            Toast.makeText(this@MainActivity, "Открой APK через приложение «Мои файлы».", Toast.LENGTH_LONG).show()
+                        }
+                    }.setNegativeButton("Закрыть", null).show()
+            } catch (e: Exception) {
+                setStatus("Не удалось скачать APK")
+                Toast.makeText(this@MainActivity, e.message ?: "Ошибка загрузки APK", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun saveApkToDownloads(bytes: ByteArray): android.net.Uri {
+        require(Build.VERSION.SDK_INT >= 29) { "Для сохранения APK требуется Android 10 или новее." }
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "app-debug.apk")
+            put(MediaStore.MediaColumns.MIME_TYPE, "application/vnd.android.package-archive")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/Absolute")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val resolver = contentResolver
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: throw IllegalStateException("Android не разрешил создать файл в Загрузках.")
+        try {
+            resolver.openOutputStream(uri)?.use { it.write(bytes) }
+                ?: throw IllegalStateException("Не удалось записать APK в Загрузки.")
+            values.clear()
+            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            return uri
+        } catch (e: Exception) {
+            resolver.delete(uri, null, null)
+            throw e
+        }
     }
 
     private fun updateVoiceToggle() {
