@@ -10,7 +10,7 @@ import java.net.URLEncoder
 /** GitHub REST bridge for a user-supplied fine-grained token. Never logs credentials. */
 class GitHubWorkspaceClient(private val token: String) {
     init { require(token.isNotBlank()) { "Сначала подключи GitHub." } }
-    data class Repo(val fullName: String, val defaultBranch: String, val private: Boolean)
+    data class Repo(val fullName: String, val defaultBranch: String, val isPrivate: Boolean)
 
     fun listRepositories(): List<Repo> {
         val json = JSONArray(request("GET", "/user/repos?per_page=100&sort=updated"))
