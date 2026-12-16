@@ -11,7 +11,7 @@ import java.util.concurrent.Executors
 
 /** Bounded tool-calling loop. Repository writes are restricted to dedicated agent branches. */
 object AgentRuntime {
-    private const val ENDPOINT = "https://pemius.com/v1/chat/completions"
+    private const val ENDPOINT = "https://api.pemius.ru/v1/chat/completions"
     private const val MAX_ROUNDS = 8
     private const val DEFAULT_REPOSITORY = "rozamambetova06-afk/Koks"
     private const val DEFAULT_BASE_BRANCH = "absolute-agent/fast-github-onboarding"
