@@ -299,6 +299,31 @@ object AgentRuntime {
         val body = JSONObject().put("model", model.ifBlank { PemiusClient.DEFAULT_MODEL })
             .put("messages", messages).put("tools", tools).put("tool_choice", "auto")
             .put("max_tokens", 1800).put("temperature", 0.3)
+        // Keep the same idempotency key across retries to avoid duplicate paid requests.
+        val idempotencyKey = UUID.randomUUID().toString()
+        val retryDelaysMs = longArrayOf(1500L, 4000L, 9000L)
+        var attempt = 0
+        while (true) {
+            try {
+                return executeRequest(apiKey, body, idempotencyKey)
+            } catch (e: Exception) {
+                val message = e.message.orEmpty()
+                val transientStatus = listOf("Pemius API (500)", "Pemius API (502)", "Pemius API (503)",
+                    "Pemius API (504)", "Pemius API (522)", "Pemius API (524)").any { message.contains(it) }
+                val transientNetwork = e is java.io.IOException
+                if ((!transientStatus && !transientNetwork) || attempt >= retryDelaysMs.size) throw e
+                try {
+                    Thread.sleep(retryDelaysMs[attempt])
+                } catch (interrupted: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw interrupted
+                }
+                attempt++
+            }
+        }
+    }
+
+    private fun executeRequest(apiKey: String, body: JSONObject, idempotencyKey: String): JSONObject {
         val connection = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 20000
@@ -306,8 +331,7 @@ object AgentRuntime {
             doOutput = true
             setRequestProperty("Authorization", "Bearer $apiKey")
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            // Pemius requires an idempotency key on every paid request.
-            setRequestProperty("Idempotency-Key", UUID.randomUUID().toString())
+            setRequestProperty("Idempotency-Key", idempotencyKey)
         }
         return try {
             connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
