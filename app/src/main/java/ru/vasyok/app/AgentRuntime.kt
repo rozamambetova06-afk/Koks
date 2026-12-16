@@ -1,0 +1,163 @@
+package ru.vasyok.app
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+/** Bounded tool-calling loop. Repository writes are restricted to absolute-agent/* branches. */
+object AgentRuntime {
+    private const val ENDPOINT = "https://pemius.com/v1/chat/completions"
+    private const val MAX_ROUNDS = 6
+
+    fun complete(context: Context, apiKey: String, model: String, history: JSONArray, memory: String): String {
+        val messages = JSONArray()
+        val system = buildString {
+            append("Ты Абсолют — русскоязычный личный ИИ-помощник и инженерный агент. ")
+            append("Отвечай кратко и по делу. Не утверждай, что выполнил действие, пока инструмент не вернул успех. ")
+            append("При работе с GitHub сначала изучай структуру и существующий код. ")
+            append("Изменения делай только в ветках absolute-agent/*, никогда не записывай в main. ")
+            append("Для нового проекта сначала создай отдельную ветку от default branch, затем читай/пиши файлы. ")
+            append("Не создавай секреты и не проси пользователя присылать ключи в чат. ")
+            if (memory.isNotBlank()) append("\n\nДОЛГОВРЕМЕННАЯ ПАМЯТЬ ПОЛЬЗОВАТЕЛЯ:\n").append(memory.take(12000))
+        }
+        messages.put(JSONObject().put("role", "system").put("content", system))
+        val start = (history.length() - 24).coerceAtLeast(0)
+        for (i in start until history.length()) {
+            val item = history.optJSONObject(i) ?: continue
+            val role = item.optString("role")
+            if (role == "user" || role == "assistant") {
+                messages.put(JSONObject().put("role", role).put("content", item.optString("content")))
+            }
+        }
+        val tools = toolDefinitions()
+        repeat(MAX_ROUNDS) {
+            val response = request(apiKey, model, messages, tools)
+            val assistant = response.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
+                ?: throw IllegalStateException("В ответе модели отсутствует message.")
+            val calls = assistant.optJSONArray("tool_calls")
+            if (calls == null || calls.length() == 0) {
+                val answer = assistant.optString("content").trim()
+                if (answer.isBlank()) throw IllegalStateException("Модель вернула пустой ответ.")
+                return answer
+            }
+            messages.put(assistant)
+            for (i in 0 until calls.length()) {
+                val call = calls.getJSONObject(i)
+                val id = call.optString("id")
+                val fn = call.optJSONObject("function") ?: JSONObject()
+                val name = fn.optString("name")
+                val args = try { JSONObject(fn.optString("arguments", "{}")) } catch (_: Exception) { JSONObject() }
+                val result = try {
+                    executeTool(context, name, args)
+                } catch (e: Exception) {
+                    JSONObject().put("ok", false).put("error", (e.message ?: "Неизвестная ошибка").take(500))
+                }
+                messages.put(JSONObject().put("role", "tool").put("tool_call_id", id).put("content", result.toString()))
+            }
+        }
+        throw IllegalStateException("Агент достиг лимита шагов. Уточни задачу или раздели её на части.")
+    }
+
+    private fun executeTool(context: Context, name: String, args: JSONObject): JSONObject {
+        val gh = GitHubWorkspaceClient(SecureGitHubTokenStore.read(context))
+        return when (name) {
+            "list_repositories" -> {
+                val repos = JSONArray()
+                gh.listRepositories().forEach { repos.put(JSONObject()
+                    .put("full_name", it.fullName).put("default_branch", it.defaultBranch).put("private", it.isPrivate)) }
+                JSONObject().put("ok", true).put("repositories", repos)
+            }
+            "read_file" -> {
+                val repo = safeRepo(args.getString("repo"))
+                val branch = safeRef(args.optString("branch", "main"))
+                val path = safePath(args.getString("path"))
+                JSONObject().put("ok", true).put("path", path).put("content", gh.readFile(repo, path, branch).take(18000))
+            }
+            "create_branch" -> {
+                val repo = safeRepo(args.getString("repo"))
+                val base = safeRef(args.optString("base", "main"))
+                val requested = args.getString("branch").replace(Regex("[^A-Za-z0-9._/-]"), "-")
+                val branch = if (requested.startsWith("absolute-agent/")) requested else "absolute-agent/$requested"
+                require(branch.length <= 180 && !branch.contains("..") && !branch.endsWith("/")) { "Недопустимое имя ветки." }
+                val sha = gh.createBranch(repo, branch, base)
+                JSONObject().put("ok", true).put("branch", branch).put("base_sha", sha)
+            }
+            "write_file" -> {
+                val repo = safeRepo(args.getString("repo"))
+                val branch = safeRef(args.getString("branch"))
+                require(branch.startsWith("absolute-agent/")) { "Запись разрешена только в ветки absolute-agent/*; main защищён." }
+                val path = safePath(args.getString("path"))
+                val content = args.getString("content")
+                require(content.length <= 90000) { "Файл слишком большой для одной операции." }
+                val sha = gh.writeFile(repo, path, branch, content, args.optString("message", "Update $path"))
+                JSONObject().put("ok", true).put("commit_sha", sha).put("path", path).put("branch", branch)
+            }
+            else -> throw IllegalArgumentException("Инструмент не разрешён: $name")
+        }
+    }
+
+    private fun safeRepo(v: String): String {
+        require(Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").matches(v)) { "Неверное имя репозитория." }
+        return v
+    }
+    private fun safeRef(v: String): String {
+        require(v.isNotBlank() && v.length <= 180 && !v.contains("..") && !v.startsWith("-")) { "Неверная ветка." }
+        return v
+    }
+    private fun safePath(v: String): String {
+        require(v.isNotBlank() && v.length <= 240 && !v.startsWith("/") &&
+            v.split("/").none { it == ".." || it.isBlank() }) { "Неверный путь файла." }
+        return v
+    }
+
+    private fun toolDefinitions(): JSONArray =
+        JSONArray().put(tool("list_repositories", "Показать репозитории GitHub, доступные подключённому аккаунту.", emptyList()))
+            .put(tool("read_file", "Прочитать текстовый файл репозитория.", listOf(
+                Triple("repo", "owner/repository", true), Triple("path", "Путь к файлу", true), Triple("branch", "Ветка, по умолчанию main", false))))
+            .put(tool("create_branch", "Создать отдельную рабочую ветку с префиксом absolute-agent/.", listOf(
+                Triple("repo", "owner/repository", true), Triple("branch", "Короткое имя новой ветки", true), Triple("base", "Базовая ветка", false))))
+            .put(tool("write_file", "Создать или обновить файл только в ветке absolute-agent/*.", listOf(
+                Triple("repo", "owner/repository", true), Triple("path", "Путь к файлу", true),
+                Triple("branch", "Рабочая ветка absolute-agent/*", true), Triple("content", "Полный текст файла", true),
+                Triple("message", "Сообщение коммита", false))))
+
+    private fun tool(name: String, description: String, fields: List<Triple<String, String, Boolean>>): JSONObject {
+        val properties = JSONObject()
+        val required = JSONArray()
+        fields.forEach { (key, hint, isRequired) ->
+            properties.put(key, JSONObject().put("type", "string").put("description", hint))
+            if (isRequired) required.put(key)
+        }
+        return JSONObject().put("type", "function").put("function",
+            JSONObject().put("name", name).put("description", description)
+                .put("parameters", JSONObject().put("type", "object").put("properties", properties)
+                    .put("required", required).put("additionalProperties", false)))
+    }
+
+    private fun request(apiKey: String, model: String, messages: JSONArray, tools: JSONArray): JSONObject {
+        val body = JSONObject().put("model", model.ifBlank { PemiusClient.DEFAULT_MODEL })
+            .put("messages", messages).put("tools", tools).put("tool_choice", "auto")
+            .put("max_tokens", 1800).put("temperature", 0.3)
+        val connection = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 20000
+            readTimeout = 90000
+            doOutput = true
+            setRequestProperty("Authorization", "Bearer $apiKey")
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        }
+        return try {
+            connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val response = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                val detail = try { JSONObject(response).optString("error", response) } catch (_: Exception) { response }
+                throw IllegalStateException("Pemius API ($code): ${detail.take(350)}")
+            }
+            JSONObject(response)
+        } finally { connection.disconnect() }
+    }
+}
