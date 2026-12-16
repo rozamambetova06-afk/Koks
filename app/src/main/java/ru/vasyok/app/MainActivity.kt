@@ -266,7 +266,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 localModel = withContext(Dispatchers.IO) {
                     Llama.loadModel(
                         modelPath = modelFile.absolutePath,
-                        config = LlamaConfig(contextSize = 2048, threads = 4, maxTokens = 256)
+                        config = LlamaConfig(contextSize = 2048, threads = 4)
                     )
                 }
                 setStatus("Нейросеть готова • можно общаться без интернета")
