@@ -291,18 +291,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
             setSingleLine(true)
         }
-        val modelInput = EditText(this).apply {
-            hint = "GPT 6.1 Sol"
-            setSingleLine(true)
-            setText(PemiusClient.DEFAULT_MODEL)
-        }
         val fields = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), dp(4))
             addView(label("API-ключ хранится на телефоне в зашифрованном виде через Android Keystore.", 12f, secondaryText))
             addView(keyInput)
-            addView(label("Модель Pemius", 12f, secondaryText).apply { setPadding(0, dp(12), 0, 0) })
-            addView(modelInput)
+            addView(label("Модель: GPT 6.1 Sol", 13f, accent).apply { setPadding(0, dp(12), 0, 0) })
         }
         val dialog = android.app.AlertDialog.Builder(this)
             .setTitle("Абсолют • подключение Pemius")
