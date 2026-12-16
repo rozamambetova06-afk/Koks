@@ -2,13 +2,17 @@ package ru.vasyok.app
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
+import java.net.ConnectException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.util.UUID
 
 object PemiusClient {
     private const val ENDPOINT = "https://pemius.com/v1/chat/completions"
     const val DEFAULT_MODEL = "gpt-6-1-sol"
+    private val retryDelaysMs = longArrayOf(1500L, 4000L, 9000L)
 
     fun complete(apiKey: String, model: String, history: JSONArray): String {
         val messages = JSONArray()
@@ -32,6 +36,27 @@ object PemiusClient {
             .put("max_tokens", 1200)
             .put("temperature", 0.7)
 
+        // Reuse one idempotency key for every retry so a timed-out paid request
+        // is not accidentally billed more than once by a provider that supports it.
+        val idempotencyKey = UUID.randomUUID().toString()
+        var attempt = 0
+        while (true) {
+            try {
+                return execute(apiKey, body, idempotencyKey)
+            } catch (e: Exception) {
+                if (!isTransient(e) || attempt >= retryDelaysMs.size) throw e
+                try {
+                    Thread.sleep(retryDelaysMs[attempt])
+                } catch (interrupted: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw interrupted
+                }
+                attempt++
+            }
+        }
+    }
+
+    private fun execute(apiKey: String, body: JSONObject, idempotencyKey: String): String {
         val connection = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 20000
@@ -39,9 +64,8 @@ object PemiusClient {
             doOutput = true
             setRequestProperty("Authorization", "Bearer $apiKey")
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            setRequestProperty("Idempotency-Key", UUID.randomUUID().toString())
+            setRequestProperty("Idempotency-Key", idempotencyKey)
         }
-
         return try {
             connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             val code = connection.responseCode
@@ -59,5 +83,12 @@ object PemiusClient {
         } finally {
             connection.disconnect()
         }
+    }
+
+    private fun isTransient(error: Exception): Boolean {
+        if (error is SocketTimeoutException || error is ConnectException || error is IOException) return true
+        val message = error.message.orEmpty()
+        return listOf("Pemius API (500)", "Pemius API (502)", "Pemius API (503)",
+            "Pemius API (504)", "Pemius API (522)", "Pemius API (524)").any { message.contains(it) }
     }
 }
