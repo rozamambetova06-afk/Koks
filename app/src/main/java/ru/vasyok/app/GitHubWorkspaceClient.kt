@@ -70,7 +70,7 @@ class GitHubWorkspaceClient(private val token: String) {
             while (entry != null) {
                 if (!entry.isDirectory && entry.name.endsWith(".txt", true)) {
                     if (out.isNotEmpty()) out.append("\n\n")
-                    out.append("===== ").append(entry.name).append(" =====\\n")
+                    out.append("===== ").append(entry.name).append(" =====\n")
                     out.append(zip.readBytes().toString(Charsets.UTF_8).take(50000))
                 }
                 entry = zip.nextEntry
