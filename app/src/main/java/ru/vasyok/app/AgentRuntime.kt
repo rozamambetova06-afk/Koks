@@ -120,6 +120,24 @@ object AgentRuntime {
                 JSONObject().put("ok", true).put("workflow", "agent-workspace.yml")
                     .put("branch", branch).put("message", "Запущена среда GitHub Actions: определение стека, установка зависимостей, тесты и сборка.")
             }
+            "get_workflow_jobs" -> {
+                val repo = safeRepo(args.getString("repo"))
+                val runId = args.getLong("run_id")
+                require(runId > 0) { "Неверный ID запуска." }
+                JSONObject().put("ok", true).put("jobs", gh.workflowJobs(repo, runId))
+            }
+            "get_job_logs" -> {
+                val repo = safeRepo(args.getString("repo"))
+                val jobId = args.getLong("job_id")
+                require(jobId > 0) { "Неверный ID задачи." }
+                JSONObject().put("ok", true).put("logs", gh.jobLogs(repo, jobId).take(22000))
+            }
+            "list_workflow_artifacts" -> {
+                val repo = safeRepo(args.getString("repo"))
+                val runId = args.getLong("run_id")
+                require(runId > 0) { "Неверный ID запуска." }
+                JSONObject().put("ok", true).put("artifacts", gh.artifacts(repo, runId))
+            }
             "get_workflow_runs" -> {
                 val repo = safeRepo(args.getString("repo"))
                 val branch = safeRef(args.getString("branch"))
@@ -161,6 +179,12 @@ object AgentRuntime {
                 Triple("repo", "owner/repository", true), Triple("branch", "Ветка absolute-agent/*", true))))
             .put(tool("dispatch_workspace", "Запустить удалённую среду для Node.js, Python и Android: определить проект, установить зависимости, выполнить тесты и сборку.", listOf(
                 Triple("repo", "owner/repository", true), Triple("branch", "Ветка absolute-agent/*", true))))
+            .put(tool("get_workflow_jobs", "Получить статусы задач конкретного запуска GitHub Actions.", listOf(
+                Triple("repo", "owner/repository", true), Triple("run_id", "Числовой ID workflow run", true))))
+            .put(tool("get_job_logs", "Прочитать логи конкретной задачи GitHub Actions для диагностики и исправления ошибок сборки.", listOf(
+                Triple("repo", "owner/repository", true), Triple("job_id", "Числовой ID job", true))))
+            .put(tool("list_workflow_artifacts", "Получить список артефактов и APK, опубликованных запуском GitHub Actions.", listOf(
+                Triple("repo", "owner/repository", true), Triple("run_id", "Числовой ID workflow run", true))))
             .put(tool("get_workflow_runs", "Получить последние статусы GitHub Actions для рабочей ветки.", listOf(
                 Triple("repo", "owner/repository", true), Triple("branch", "Рабочая ветка", true))))
 
