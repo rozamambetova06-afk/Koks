@@ -10,7 +10,17 @@ import java.util.UUID
 /** Bounded tool-calling loop. Repository writes are restricted to dedicated agent branches. */
 object AgentRuntime {
     private const val ENDPOINT = "https://pemius.com/v1/chat/completions"
-    private const val MAX_ROUNDS = 6
+    private const val MAX_ROUNDS = 8
+    private const val DEFAULT_REPOSITORY = "rozamambetova06-afk/Koks"
+    private const val DEFAULT_BASE_BRANCH = "feature/absolute-agent-foundation"
+
+    private fun activeRepo(context: Context): String =
+        context.getSharedPreferences("absolute_workspace", Context.MODE_PRIVATE)
+            .getString("active_repo", DEFAULT_REPOSITORY) ?: DEFAULT_REPOSITORY
+
+    private fun activeBase(context: Context): String =
+        context.getSharedPreferences("absolute_workspace", Context.MODE_PRIVATE)
+            .getString("active_base_branch", DEFAULT_BASE_BRANCH) ?: DEFAULT_BASE_BRANCH
 
     fun complete(context: Context, apiKey: String, model: String, history: JSONArray, memory: String): String {
         val messages = JSONArray()
@@ -19,7 +29,10 @@ object AgentRuntime {
             append("Отвечай кратко и по делу. Не утверждай, что выполнил действие, пока инструмент не вернул успех. ")
             append("При работе с GitHub сначала изучай структуру и существующий код. ")
             append("Изменения делай только в ветках absolute-agent/*, никогда не записывай в main. ")
-            append("Для нового проекта сначала создай отдельную ветку от default branch, затем читай/пиши файлы. ")
+            append("Текущий рабочий репозиторий: ").append(activeRepo(context)).append(". ")
+            append("Актуальная базовая ветка проекта: ").append(activeBase(context)).append(". ")
+            append("Для нового изменения сначала изучи дерево файлов и существующий код именно в этой базовой ветке. ")
+            append("Создавай новую ветку absolute-agent/* от актуальной базовой ветки, а не от main, чтобы продолжать последнюю версию проекта. ")
             append("После завершения набора файлов запусти dispatch_workspace и дождись статуса через get_workflow_runs. Если запуск завершился ошибкой, вызови get_workflow_jobs и get_job_logs, найди причину, исправь код и повтори проверку. Не объявляй проект готовым до успешных тестов и сборки. ")
             append("Не создавай секреты и не проси пользователя присылать ключи в чат. ")
             if (memory.isNotBlank()) append("\n\nДОЛГОВРЕМЕННАЯ ПАМЯТЬ ПОЛЬЗОВАТЕЛЯ:\n").append(memory.take(12000))
@@ -71,15 +84,31 @@ object AgentRuntime {
                     .put("full_name", it.fullName).put("default_branch", it.defaultBranch).put("private", it.isPrivate)) }
                 JSONObject().put("ok", true).put("repositories", repos)
             }
+            "get_repository_info" -> {
+                val repo = safeRepo(args.optString("repo", activeRepo(context)))
+                val info = gh.repositoryInfo(repo)
+                JSONObject().put("ok", true).put("full_name", info.optString("full_name"))
+                    .put("default_branch", info.optString("default_branch"))
+                    .put("private", info.optBoolean("private"))
+                    .put("permissions", info.optJSONObject("permissions") ?: JSONObject())
+            }
+            "list_repository_files" -> {
+                val repo = safeRepo(args.optString("repo", activeRepo(context)))
+                val branch = safeRef(args.optString("branch", activeBase(context)))
+                val listing = gh.listFiles(repo, branch)
+                JSONObject().put("ok", true).put("repo", repo).put("branch", branch)
+                    .put("files", listing.optJSONArray("files") ?: JSONArray())
+                    .put("truncated", listing.optBoolean("truncated"))
+            }
             "read_file" -> {
                 val repo = safeRepo(args.getString("repo"))
-                val branch = safeRef(args.optString("branch", "main"))
+                val branch = safeRef(args.optString("branch", activeBase(context)))
                 val path = safePath(args.getString("path"))
                 JSONObject().put("ok", true).put("path", path).put("content", gh.readFile(repo, path, branch).take(18000))
             }
             "create_branch" -> {
                 val repo = safeRepo(args.getString("repo"))
-                val base = safeRef(args.optString("base", "main"))
+                val base = safeRef(args.optString("base", activeBase(context)))
                 val requested = args.getString("branch").replace(Regex("[^A-Za-z0-9._/-]"), "-")
                 val branch = if (requested.startsWith("absolute-agent/")) requested else "absolute-agent/$requested"
                 require(branch.length <= 180 && !branch.contains("..") && !branch.endsWith("/")) { "Недопустимое имя ветки." }
@@ -164,6 +193,10 @@ object AgentRuntime {
 
     private fun toolDefinitions(): JSONArray =
         JSONArray().put(tool("list_repositories", "Показать репозитории GitHub, доступные подключённому аккаунту.", emptyList()))
+            .put(tool("get_repository_info", "Получить сведения о выбранном репозитории; работает и с токеном, ограниченным одним репозиторием.", listOf(
+                Triple("repo", "owner/repository; можно опустить для текущего проекта", false))))
+            .put(tool("list_repository_files", "Показать дерево файлов выбранной ветки перед изменениями. Возвращает пути и размеры файлов.", listOf(
+                Triple("repo", "owner/repository; можно опустить для текущего проекта", false), Triple("branch", "Ветка, по умолчанию актуальная рабочая ветка", false))))
             .put(tool("read_file", "Прочитать текстовый файл репозитория.", listOf(
                 Triple("repo", "owner/repository", true), Triple("path", "Путь к файлу", true), Triple("branch", "Ветка, по умолчанию main", false))))
             .put(tool("create_branch", "Создать отдельную рабочую ветку с префиксом absolute-agent/.", listOf(
