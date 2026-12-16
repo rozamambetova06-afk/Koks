@@ -96,7 +96,7 @@ class AbsoluteAgentRuntime(private val github: GitHubWorkspaceClient) {
     private fun required(args: JSONObject, key: String): String =
         args.optString(key).trim().also { require(it.isNotBlank()) { "Не задан параметр: $key" } }
 
-    private fun schema(vararg fields: String) = JSONObject().put("required", JSONArray(fields))
+    private fun schema(vararg fields: String) = JSONObject().put("required", JSONArray().apply { fields.forEach { put(it) } })
     private fun tool(name: String, description: String, parameters: JSONObject) =
         JSONObject().put("name", name).put("description", description).put("parameters", parameters)
 }
