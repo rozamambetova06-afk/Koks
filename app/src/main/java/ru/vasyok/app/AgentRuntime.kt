@@ -6,21 +6,28 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 
 /** Bounded tool-calling loop. Repository writes are restricted to dedicated agent branches. */
 object AgentRuntime {
     private const val ENDPOINT = "https://pemius.com/v1/chat/completions"
     private const val MAX_ROUNDS = 8
     private const val DEFAULT_REPOSITORY = "rozamambetova06-afk/Koks"
-    private const val DEFAULT_BASE_BRANCH = "feature/absolute-agent-foundation"
+    private const val DEFAULT_BASE_BRANCH = "absolute-agent/fast-github-onboarding"
 
     private fun activeRepo(context: Context): String =
         context.getSharedPreferences("absolute_workspace", Context.MODE_PRIVATE)
             .getString("active_repo", DEFAULT_REPOSITORY) ?: DEFAULT_REPOSITORY
 
-    private fun activeBase(context: Context): String =
-        context.getSharedPreferences("absolute_workspace", Context.MODE_PRIVATE)
-            .getString("active_base_branch", DEFAULT_BASE_BRANCH) ?: DEFAULT_BASE_BRANCH
+    private fun activeBase(context: Context): String {
+        val configured = context.getSharedPreferences("absolute_workspace", Context.MODE_PRIVATE)
+            .getString("active_base_branch", null)
+        // Migrate the previous development base to the latest reviewed workspace branch.
+        return if (configured.isNullOrBlank() || configured == "feature/absolute-agent-foundation") {
+            DEFAULT_BASE_BRANCH
+        } else configured
+    }
 
     fun complete(context: Context, apiKey: String, model: String, history: JSONArray, memory: String): String {
         val messages = JSONArray()
@@ -31,6 +38,8 @@ object AgentRuntime {
             append("Репозиторий по умолчанию: ").append(activeRepo(context)).append("; рабочая база: ").append(activeBase(context)).append(". ")
             append("Если repo не указан, используй репозиторий по умолчанию. Изучи файлы до изменений. Создавай absolute-agent/* от рабочей базы; никогда не пиши в main. ")
             append("После правок запусти dispatch_workspace, проверь get_workflow_runs; при ошибке изучи get_workflow_jobs/get_job_logs, исправь и повтори сборку. Готовность — только после успешных тестов и сборки. ")
+            append("Для нового Android-приложения создай отдельную ветку, вызови create_project_scaffold, затем дорабатывай файлы и проверяй сборку через dispatch_workspace с project_dir. ")
+            append("Никогда не перезаписывай существующую папку проекта без явного согласия. ")
             append("Не проси пользователя присылать секреты в чат. ")
             if (memory.isNotBlank()) append("\nПАМЯТЬ:\n").append(memory.take(6000))
         }
@@ -44,6 +53,7 @@ object AgentRuntime {
             }
         }
         val tools = toolDefinitions()
+        val github = lazy { GitHubWorkspaceClient(SecureGitHubTokenStore.read(context)) }
         repeat(MAX_ROUNDS) {
             val response = request(apiKey, model, messages, tools)
             val assistant = response.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
@@ -55,25 +65,56 @@ object AgentRuntime {
                 return answer
             }
             messages.put(assistant)
-            for (i in 0 until calls.length()) {
-                val call = calls.getJSONObject(i)
-                val id = call.optString("id")
-                val fn = call.optJSONObject("function") ?: JSONObject()
-                val name = fn.optString("name")
-                val args = try { JSONObject(fn.optString("arguments", "{}")) } catch (_: Exception) { JSONObject() }
-                val result = try {
-                    executeTool(context, name, args)
-                } catch (e: Exception) {
-                    JSONObject().put("ok", false).put("error", (e.message ?: "Неизвестная ошибка").take(500))
-                }
+            executeCalls(context, calls, github).forEach { (id, result) ->
                 messages.put(JSONObject().put("role", "tool").put("tool_call_id", id).put("content", result.toString()))
             }
         }
         throw IllegalStateException("Агент достиг лимита шагов. Уточни задачу или раздели её на части.")
     }
 
-    private fun executeTool(context: Context, name: String, args: JSONObject): JSONObject {
-        val gh = GitHubWorkspaceClient(SecureGitHubTokenStore.read(context))
+    private fun executeCalls(
+        context: Context,
+        calls: JSONArray,
+        github: Lazy<GitHubWorkspaceClient>
+    ): List<Pair<String, JSONObject>> {
+        val batch = (0 until calls.length()).map { calls.getJSONObject(it) }
+        val readOnly = setOf(
+            "list_repositories", "get_repository_info", "list_repository_files", "read_file",
+            "get_workflow_jobs", "get_job_logs", "list_workflow_artifacts", "get_workflow_runs"
+        )
+        fun run(call: JSONObject): Pair<String, JSONObject> {
+            val id = call.optString("id")
+            val fn = call.optJSONObject("function") ?: JSONObject()
+            val name = fn.optString("name")
+            val args = try { JSONObject(fn.optString("arguments", "{}")) } catch (_: Exception) { JSONObject() }
+            val result = try {
+                executeTool(context, name, args, github.value)
+            } catch (e: Exception) {
+                JSONObject().put("ok", false).put("error", (e.message ?: "Неизвестная ошибка").take(500))
+            }
+            return id to result
+        }
+        // Only independent reads run concurrently. Any batch containing a write stays ordered.
+        if (batch.size > 1 && batch.all {
+                val name = it.optJSONObject("function")?.optString("name").orEmpty()
+                name in readOnly
+            }) {
+            val pool = Executors.newFixedThreadPool(minOf(batch.size, 4))
+            return try {
+                pool.invokeAll(batch.map { call -> Callable { run(call) } }).map { it.get() }
+            } finally {
+                pool.shutdownNow()
+            }
+        }
+        return batch.map { run(it) }
+    }
+
+    private fun executeTool(
+        context: Context,
+        name: String,
+        args: JSONObject,
+        gh: GitHubWorkspaceClient
+    ): JSONObject {
         return when (name) {
             "list_repositories" -> {
                 val repos = JSONArray()
@@ -112,6 +153,18 @@ object AgentRuntime {
                 val sha = gh.createBranch(repo, branch, base)
                 JSONObject().put("ok", true).put("branch", branch).put("base_sha", sha)
             }
+            "create_project_scaffold" -> {
+                val repo = safeRepo(args.optString("repo", activeRepo(context)))
+                val branch = safeRef(args.getString("branch"))
+                val projectName = args.getString("project_name").trim().take(80)
+                val packageName = args.getString("package_name").trim()
+                val slug = projectName.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+                val directory = args.optString("directory", "apps/$slug")
+                val created = AppFactory.create(gh, repo, branch, projectName, packageName, directory)
+                JSONObject().put("ok", true).put("directory", created.directory)
+                    .put("files_created", created.fileCount).put("commit_sha", created.commitSha)
+                    .put("next_step", "Доработай файлы приложения и запусти dispatch_workspace с project_dir=${created.directory}.")
+            }
             "write_file" -> {
                 val repo = safeRepo(args.optString("repo", activeRepo(context)))
                 val branch = safeRef(args.getString("branch"))
@@ -143,8 +196,10 @@ object AgentRuntime {
                 val repo = safeRepo(args.optString("repo", activeRepo(context)))
                 val branch = safeRef(args.getString("branch"))
                 require(branch.startsWith("absolute-agent/")) { "Запуск среды разрешён только для ветки absolute-agent/*." }
-                gh.dispatchWorkflow(repo, "agent-workspace.yml", branch)
-                JSONObject().put("ok", true).put("workflow", "agent-workspace.yml")
+                val projectDir = args.optString("project_dir").ifBlank { "." }
+                require(!projectDir.startsWith("/") && projectDir.split("/").none { it == ".." }) { "Недопустимый путь проекта." }
+                gh.dispatchWorkflow(repo, "agent-workspace.yml", branch, projectDir)
+                JSONObject().put("ok", true).put("workflow", "agent-workspace.yml").put("project_dir", projectDir)
                     .put("branch", branch).put("message", "Запущена среда GitHub Actions: определение стека, установка зависимостей, тесты и сборка.")
             }
             "get_workflow_jobs" -> {
@@ -206,10 +261,18 @@ object AgentRuntime {
                 Triple("repo", "owner/repository; по умолчанию текущий проект Koks", false), Triple("head", "Рабочая ветка absolute-agent/*", true),
                 Triple("base", "Целевая ветка, обычно main", false), Triple("title", "Заголовок PR", true),
                 Triple("description", "Описание изменений и проверок", false))))
+            .put(tool("create_project_scaffold", "Создать новый нативный Android-проект из проверенного шаблона в apps/<имя> одним атомарным коммитом. Затем агент может добавлять функции в файлы проекта.", listOf(
+                Triple("repo", "owner/repository; по умолчанию текущий Koks", false),
+                Triple("branch", "Рабочая ветка absolute-agent/*", true),
+                Triple("project_name", "Короткое название приложения латиницей", true),
+                Triple("package_name", "Например com.example.myapp", true),
+                Triple("directory", "Необязательно; по умолчанию apps/<имя>", false))))
             .put(tool("dispatch_android_build", "Запустить существующий workflow android.yml для сборки и тестов Android-проекта.", listOf(
                 Triple("repo", "owner/repository; по умолчанию текущий проект Koks", false), Triple("branch", "Ветка absolute-agent/*", true))))
-            .put(tool("dispatch_workspace", "Запустить удалённую среду для Node.js, Python и Android: определить проект, установить зависимости, выполнить тесты и сборку.", listOf(
-                Triple("repo", "owner/repository; по умолчанию текущий проект Koks", false), Triple("branch", "Ветка absolute-agent/*", true))))
+            .put(tool("dispatch_workspace", "Запустить удалённую среду для Node.js, Python и Android в корне репозитория или в созданной папке проекта.", listOf(
+                Triple("repo", "owner/repository; по умолчанию текущий Koks", false),
+                Triple("branch", "Ветка absolute-agent/*", true),
+                Triple("project_dir", "Папка проекта, например apps/my-app; по умолчанию корень", false))))
             .put(tool("get_workflow_jobs", "Получить статусы задач конкретного запуска GitHub Actions.", listOf(
                 Triple("repo", "owner/repository; по умолчанию текущий проект Koks", false), Triple("run_id", "Числовой ID workflow run", true))))
             .put(tool("get_job_logs", "Прочитать логи конкретной задачи GitHub Actions для диагностики и исправления ошибок сборки.", listOf(

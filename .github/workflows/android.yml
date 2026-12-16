@@ -15,6 +15,11 @@ on:
 permissions:
   contents: read
 
+# Newer commits supersede queued builds on the same branch.
+concurrency:
+  group: android-build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
