@@ -104,7 +104,7 @@ object AgentRuntime {
                 JSONObject().put("ok", true).put("path", path).put("content", gh.readFile(repo, path, branch).take(18000))
             }
             "create_branch" -> {
-                val repo = safeRepo(args.getString("repo"))
+                val repo = safeRepo(args.optString("repo", activeRepo(context)))
                 val base = safeRef(args.optString("base", activeBase(context)))
                 val requested = args.getString("branch").replace(Regex("[^A-Za-z0-9._/-]"), "-")
                 val branch = if (requested.startsWith("absolute-agent/")) requested else "absolute-agent/$requested"
@@ -113,7 +113,7 @@ object AgentRuntime {
                 JSONObject().put("ok", true).put("branch", branch).put("base_sha", sha)
             }
             "write_file" -> {
-                val repo = safeRepo(args.getString("repo"))
+                val repo = safeRepo(args.optString("repo", activeRepo(context)))
                 val branch = safeRef(args.getString("branch"))
                 require(branch.startsWith("absolute-agent/")) { "Запись разрешена только в ветки absolute-agent/*; main защищён." }
                 val path = safePath(args.getString("path"))
@@ -123,7 +123,7 @@ object AgentRuntime {
                 JSONObject().put("ok", true).put("commit_sha", sha).put("path", path).put("branch", branch)
             }
             "open_pull_request" -> {
-                val repo = safeRepo(args.getString("repo"))
+                val repo = safeRepo(args.optString("repo", activeRepo(context)))
                 val head = safeRef(args.getString("head"))
                 require(head.startsWith("absolute-agent/")) { "PR разрешено создавать только из ветки absolute-agent/*." }
                 val base = safeRef(args.optString("base", "main"))
@@ -132,7 +132,7 @@ object AgentRuntime {
                 JSONObject().put("ok", true).put("pull_request_url", url)
             }
             "dispatch_android_build" -> {
-                val repo = safeRepo(args.getString("repo"))
+                val repo = safeRepo(args.optString("repo", activeRepo(context)))
                 val branch = safeRef(args.getString("branch"))
                 require(branch.startsWith("absolute-agent/")) { "Сборка разрешена только для ветки absolute-agent/*." }
                 gh.dispatchWorkflow(repo, "android.yml", branch)
@@ -140,7 +140,7 @@ object AgentRuntime {
                     .put("branch", branch).put("message", "Сборка отправлена в GitHub Actions. Проверь статус позже.")
             }
             "dispatch_workspace" -> {
-                val repo = safeRepo(args.getString("repo"))
+                val repo = safeRepo(args.optString("repo", activeRepo(context)))
                 val branch = safeRef(args.getString("branch"))
                 require(branch.startsWith("absolute-agent/")) { "Запуск среды разрешён только для ветки absolute-agent/*." }
                 gh.dispatchWorkflow(repo, "agent-workspace.yml", branch)
@@ -148,25 +148,25 @@ object AgentRuntime {
                     .put("branch", branch).put("message", "Запущена среда GitHub Actions: определение стека, установка зависимостей, тесты и сборка.")
             }
             "get_workflow_jobs" -> {
-                val repo = safeRepo(args.getString("repo"))
+                val repo = safeRepo(args.optString("repo", activeRepo(context)))
                 val runId = args.getLong("run_id")
                 require(runId > 0) { "Неверный ID запуска." }
                 JSONObject().put("ok", true).put("jobs", gh.workflowJobs(repo, runId))
             }
             "get_job_logs" -> {
-                val repo = safeRepo(args.getString("repo"))
+                val repo = safeRepo(args.optString("repo", activeRepo(context)))
                 val jobId = args.getLong("job_id")
                 require(jobId > 0) { "Неверный ID задачи." }
                 JSONObject().put("ok", true).put("logs", gh.jobLogs(repo, jobId).take(22000))
             }
             "list_workflow_artifacts" -> {
-                val repo = safeRepo(args.getString("repo"))
+                val repo = safeRepo(args.optString("repo", activeRepo(context)))
                 val runId = args.getLong("run_id")
                 require(runId > 0) { "Неверный ID запуска." }
                 JSONObject().put("ok", true).put("artifacts", gh.artifacts(repo, runId))
             }
             "get_workflow_runs" -> {
-                val repo = safeRepo(args.getString("repo"))
+                val repo = safeRepo(args.optString("repo", activeRepo(context)))
                 val branch = safeRef(args.getString("branch"))
                 JSONObject().put("ok", true).put("runs", gh.workflowRuns(repo, branch))
             }
@@ -203,19 +203,19 @@ object AgentRuntime {
                 Triple("branch", "Рабочая ветка absolute-agent/*", true), Triple("content", "Полный текст файла", true),
                 Triple("message", "Сообщение коммита", false))))
             .put(tool("open_pull_request", "Создать pull request из рабочей ветки absolute-agent/* в базовую ветку.", listOf(
-                Triple("repo", "owner/repository", true), Triple("head", "Рабочая ветка absolute-agent/*", true),
+                Triple("repo", "owner/repository; по умолчанию текущий проект Koks", false), Triple("head", "Рабочая ветка absolute-agent/*", true),
                 Triple("base", "Целевая ветка, обычно main", false), Triple("title", "Заголовок PR", true),
                 Triple("description", "Описание изменений и проверок", false))))
             .put(tool("dispatch_android_build", "Запустить существующий workflow android.yml для сборки и тестов Android-проекта.", listOf(
-                Triple("repo", "owner/repository", true), Triple("branch", "Ветка absolute-agent/*", true))))
+                Triple("repo", "owner/repository; по умолчанию текущий проект Koks", false), Triple("branch", "Ветка absolute-agent/*", true))))
             .put(tool("dispatch_workspace", "Запустить удалённую среду для Node.js, Python и Android: определить проект, установить зависимости, выполнить тесты и сборку.", listOf(
-                Triple("repo", "owner/repository", true), Triple("branch", "Ветка absolute-agent/*", true))))
+                Triple("repo", "owner/repository; по умолчанию текущий проект Koks", false), Triple("branch", "Ветка absolute-agent/*", true))))
             .put(tool("get_workflow_jobs", "Получить статусы задач конкретного запуска GitHub Actions.", listOf(
-                Triple("repo", "owner/repository", true), Triple("run_id", "Числовой ID workflow run", true))))
+                Triple("repo", "owner/repository; по умолчанию текущий проект Koks", false), Triple("run_id", "Числовой ID workflow run", true))))
             .put(tool("get_job_logs", "Прочитать логи конкретной задачи GitHub Actions для диагностики и исправления ошибок сборки.", listOf(
-                Triple("repo", "owner/repository", true), Triple("job_id", "Числовой ID job", true))))
+                Triple("repo", "owner/repository; по умолчанию текущий проект Koks", false), Triple("job_id", "Числовой ID job", true))))
             .put(tool("list_workflow_artifacts", "Получить список артефактов и APK, опубликованных запуском GitHub Actions.", listOf(
-                Triple("repo", "owner/repository", true), Triple("run_id", "Числовой ID workflow run", true))))
+                Triple("repo", "owner/repository; по умолчанию текущий проект Koks", false), Triple("run_id", "Числовой ID workflow run", true))))
             .put(tool("get_workflow_runs", "Получить последние статусы GitHub Actions для рабочей ветки.", listOf(
                 Triple("repo", "owner/repository; по умолчанию текущий проект Koks", false), Triple("branch", "Рабочая ветка", true))))
 
