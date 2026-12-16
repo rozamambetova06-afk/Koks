@@ -5,6 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.UUID
 
 /** Bounded tool-calling loop. Repository writes are restricted to dedicated agent branches. */
 object AgentRuntime {
@@ -147,6 +148,8 @@ object AgentRuntime {
             doOutput = true
             setRequestProperty("Authorization", "Bearer $apiKey")
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            // Pemius requires an idempotency key on every paid request.
+            setRequestProperty("Idempotency-Key", UUID.randomUUID().toString())
         }
         return try {
             connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
