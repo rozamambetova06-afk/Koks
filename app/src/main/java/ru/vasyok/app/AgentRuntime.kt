@@ -6,7 +6,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** Bounded tool-calling loop. Repository writes are restricted to absolute-agent/* branches. */
+/** Bounded tool-calling loop. Repository writes are restricted to dedicated agent branches. */
 object AgentRuntime {
     private const val ENDPOINT = "https://pemius.com/v1/chat/completions"
     private const val MAX_ROUNDS = 6
