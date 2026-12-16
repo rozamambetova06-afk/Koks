@@ -6,9 +6,11 @@ on:
     branches:
       - main
       - "feature/**"
+      - "absolute-agent/**"
   pull_request:
     branches:
       - main
+      - "feature/absolute-agent-foundation"
 
 permissions:
   contents: read
