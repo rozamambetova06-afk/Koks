@@ -158,7 +158,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setTextColor(primaryText)
             setLineSpacing(dp(2).toFloat(), 1.0f)
             setPadding(0, dp(3), 0, 0)
-            textIsSelectable = true
+            setTextIsSelectable(true)
         }
         wrap.addView(content)
         if (!isUser && body != "Подключаюсь к GigaChat…") {
