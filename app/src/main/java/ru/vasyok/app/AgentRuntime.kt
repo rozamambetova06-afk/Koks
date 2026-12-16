@@ -95,6 +95,28 @@ object AgentRuntime {
                 val sha = gh.writeFile(repo, path, branch, content, args.optString("message", "Update $path"))
                 JSONObject().put("ok", true).put("commit_sha", sha).put("path", path).put("branch", branch)
             }
+            "open_pull_request" -> {
+                val repo = safeRepo(args.getString("repo"))
+                val head = safeRef(args.getString("head"))
+                require(head.startsWith("absolute-agent/")) { "PR разрешено создавать только из ветки absolute-agent/*." }
+                val base = safeRef(args.optString("base", "main"))
+                val url = gh.openPullRequest(repo, args.getString("title").take(200),
+                    args.optString("description", "").take(12000), head, base)
+                JSONObject().put("ok", true).put("pull_request_url", url)
+            }
+            "dispatch_android_build" -> {
+                val repo = safeRepo(args.getString("repo"))
+                val branch = safeRef(args.getString("branch"))
+                require(branch.startsWith("absolute-agent/")) { "Сборка разрешена только для ветки absolute-agent/*." }
+                gh.dispatchWorkflow(repo, "android.yml", branch)
+                JSONObject().put("ok", true).put("workflow", "android.yml")
+                    .put("branch", branch).put("message", "Сборка отправлена в GitHub Actions. Проверь статус позже.")
+            }
+            "get_workflow_runs" -> {
+                val repo = safeRepo(args.getString("repo"))
+                val branch = safeRef(args.getString("branch"))
+                JSONObject().put("ok", true).put("runs", gh.workflowRuns(repo, branch))
+            }
             else -> throw IllegalArgumentException("Инструмент не разрешён: $name")
         }
     }
@@ -123,6 +145,14 @@ object AgentRuntime {
                 Triple("repo", "owner/repository", true), Triple("path", "Путь к файлу", true),
                 Triple("branch", "Рабочая ветка absolute-agent/*", true), Triple("content", "Полный текст файла", true),
                 Triple("message", "Сообщение коммита", false))))
+            .put(tool("open_pull_request", "Создать pull request из рабочей ветки absolute-agent/* в базовую ветку.", listOf(
+                Triple("repo", "owner/repository", true), Triple("head", "Рабочая ветка absolute-agent/*", true),
+                Triple("base", "Целевая ветка, обычно main", false), Triple("title", "Заголовок PR", true),
+                Triple("description", "Описание изменений и проверок", false))))
+            .put(tool("dispatch_android_build", "Запустить существующий workflow android.yml для сборки и тестов Android-проекта.", listOf(
+                Triple("repo", "owner/repository", true), Triple("branch", "Ветка absolute-agent/*", true))))
+            .put(tool("get_workflow_runs", "Получить последние статусы GitHub Actions для рабочей ветки.", listOf(
+                Triple("repo", "owner/repository", true), Triple("branch", "Рабочая ветка", true))))
 
     private fun tool(name: String, description: String, fields: List<Triple<String, String, Boolean>>): JSONObject {
         val properties = JSONObject()
@@ -148,7 +178,6 @@ object AgentRuntime {
             doOutput = true
             setRequestProperty("Authorization", "Bearer $apiKey")
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            setRequestProperty("Idempotency-Key", UUID.randomUUID().toString())
             // Pemius requires an idempotency key on every paid request.
             setRequestProperty("Idempotency-Key", UUID.randomUUID().toString())
         }
