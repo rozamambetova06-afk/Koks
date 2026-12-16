@@ -270,6 +270,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     )
                 }
                 setStatus("Нейросеть готова • можно общаться без интернета")
+                if (input.text.toString().isNotBlank()) sendMessage()
             } catch (e: OutOfMemoryError) {
                 setStatus("Телефону не хватило свободной памяти для запуска модели.")
             } catch (e: Exception) {
@@ -284,10 +285,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val prompt = input.text.toString().trim()
         if (prompt.isEmpty()) return
         if (localModel == null) {
-            addMessage("Ты", prompt)
-            input.setText("")
+            setStatus("Подготавливаю нейросеть. Сообщение отправится автоматически после запуска.")
             if (modelFile.exists()) loadLocalModel() else downloadAndLoadModel()
-            addMessage("Абсолют", "Сначала подготовлю локальную нейросеть. После этого отвечу на твоё сообщение — отправь его ещё раз.")
             return
         }
         addMessage("Ты", prompt)
