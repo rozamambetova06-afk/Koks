@@ -188,7 +188,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setPadding(dp(20), dp(8), dp(20), dp(4))
             addView(label("Подключаем только твой проект Koks", 17f, primaryText, true))
             addView(label(
-                "Сделай всего 3 шага:\n\n1. Нажми кнопку «Открыть GitHub» ниже.\n2. На странице GitHub создай ключ с названием Absolute-Koks. В Repository access выбери Only select repositories → Koks.\n3. В Repository permissions включи Contents, Actions, Pull requests и Workflows — Read and write. Metadata оставь Read-only. Нажми Generate token, скопируй ключ и вернись сюда.",
+                "Сделай всего 3 шага:\n\n1. Нажми кнопку «Открыть GitHub» ниже.\n2. На странице GitHub создай ключ с названием Absolute-Koks. В Repository access выбери Only select repositories → Koks.\n3. В Repository permissions включи Contents — Read and write; Actions — Read and write; Pull requests — Read and write. Metadata оставь Read-only. Workflows для обычной работы не нужен. Нажми Generate token, скопируй именно токен (обычно начинается с github_pat_), вернись сюда и вставь его. Не вставляй адрес страницы или код авторизации.",
                 13f, secondaryText
             ).apply { setPadding(0, dp(8), 0, dp(10)) })
             val openGithub = Button(this@MainActivity).apply {
@@ -231,17 +231,26 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 setStatus("Проверяю доступ именно к проекту Koks…")
                 scope.launch {
                     try {
-                        val repos = withContext(Dispatchers.IO) { GitHubWorkspaceClient(token).listRepositories() }
-                        val target = repos.firstOrNull { it.fullName.equals("rozamambetova06-afk/Koks", ignoreCase = true) }
-                        if (target == null) {
-                            SecureGitHubTokenStore.clear(this@MainActivity)
-                            throw IllegalStateException("GitHub не показал проект Koks. Проверь, что при создании ключа выбран именно Koks, и попробуй снова.")
+                        val access = withContext(Dispatchers.IO) {
+                            GitHubWorkspaceClient(token).checkRepositoryAccess("rozamambetova06-afk/Koks")
                         }
-                        setStatus("GitHub подключён • проект Koks готов")
+                        val canWrite = access.optBoolean("can_write", false)
+                        setStatus(if (canWrite) "GitHub подключён • Koks: чтение и запись" else "GitHub подключён • Koks: только чтение")
+                        val message = buildString {
+                            append("Проект: ").append(access.optString("full_name")).append("\n")
+                            append("Ветка: ").append(access.optString("default_branch")).append("\n")
+                            append("Чтение: есть\n")
+                            append("Запись файлов: ").append(if (canWrite) "есть" else "не подтверждена").append("\n\n")
+                            if (canWrite) {
+                                append("Подключение готово. Абсолют сможет читать файлы и создавать изменения в отдельной рабочей ветке.")
+                            } else {
+                                append("Ключ принят, но GitHub не подтвердил право записи. Открой настройки токена и включи Contents — Read and write.")
+                            }
+                        }
                         android.app.AlertDialog.Builder(this@MainActivity)
-                            .setTitle("Готово! GitHub подключён")
-                            .setMessage("Абсолют получил доступ к проекту Koks. Теперь можно просматривать сборки, скачивать APK и работать с файлами проекта.")
-                            .setPositiveButton("Отлично", null).show()
+                            .setTitle(if (canWrite) "GitHub подключён" else "Нужны дополнительные права")
+                            .setMessage(message)
+                            .setPositiveButton("Понятно", null).show()
                     } catch (e: Exception) {
                         setStatus("GitHub: не удалось подключить Koks")
                         Toast.makeText(this@MainActivity, e.message ?: "Не удалось подключиться. Проверь ключ и разрешения.", Toast.LENGTH_LONG).show()
