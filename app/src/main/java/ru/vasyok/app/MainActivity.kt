@@ -187,7 +187,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), dp(4))
             addView(label("Подключение GitHub к Абсолюту", 16f, primaryText, true))
-            addView(label("Создай fine-grained token только для выбранного репозитория. Нужны Contents: read/write, Pull requests: read/write, Actions: read/write, Metadata: read. Токен будет зашифрован Android Keystore на этом телефоне.", 12f, secondaryText))
+            addView(label("Создай fine-grained token только для выбранного репозитория. Нужны Contents: read/write, Pull requests: read/write, Actions: read/write, Workflows: read/write, Metadata: read. Выбери доступ только к репозиторию rozamambetova06-afk/Koks. Токен будет зашифрован Android Keystore на этом телефоне.", 12f, secondaryText))
             addView(tokenInput)
             addView(label("Не используй классический токен с доступом ко всем репозиториям.", 11f, accent))
         }
