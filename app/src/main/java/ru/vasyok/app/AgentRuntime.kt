@@ -112,6 +112,14 @@ object AgentRuntime {
                 JSONObject().put("ok", true).put("workflow", "android.yml")
                     .put("branch", branch).put("message", "Сборка отправлена в GitHub Actions. Проверь статус позже.")
             }
+            "dispatch_workspace" -> {
+                val repo = safeRepo(args.getString("repo"))
+                val branch = safeRef(args.getString("branch"))
+                require(branch.startsWith("absolute-agent/")) { "Запуск среды разрешён только для ветки absolute-agent/*." }
+                gh.dispatchWorkflow(repo, "agent-workspace.yml", branch)
+                JSONObject().put("ok", true).put("workflow", "agent-workspace.yml")
+                    .put("branch", branch).put("message", "Запущена среда GitHub Actions: определение стека, установка зависимостей, тесты и сборка.")
+            }
             "get_workflow_runs" -> {
                 val repo = safeRepo(args.getString("repo"))
                 val branch = safeRef(args.getString("branch"))
@@ -150,6 +158,8 @@ object AgentRuntime {
                 Triple("base", "Целевая ветка, обычно main", false), Triple("title", "Заголовок PR", true),
                 Triple("description", "Описание изменений и проверок", false))))
             .put(tool("dispatch_android_build", "Запустить существующий workflow android.yml для сборки и тестов Android-проекта.", listOf(
+                Triple("repo", "owner/repository", true), Triple("branch", "Ветка absolute-agent/*", true))))
+            .put(tool("dispatch_workspace", "Запустить удалённую среду для Node.js, Python и Android: определить проект, установить зависимости, выполнить тесты и сборку.", listOf(
                 Triple("repo", "owner/repository", true), Triple("branch", "Ветка absolute-agent/*", true))))
             .put(tool("get_workflow_runs", "Получить последние статусы GitHub Actions для рабочей ветки.", listOf(
                 Triple("repo", "owner/repository", true), Triple("branch", "Рабочая ветка", true))))
