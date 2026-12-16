@@ -1,6 +1,9 @@
 name: Absolute Agent Workspace
 
 on:
+  push:
+    branches:
+      - "absolute-agent/**"
   workflow_dispatch:
   pull_request:
     branches: [main]
