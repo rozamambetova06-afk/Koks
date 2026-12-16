@@ -162,7 +162,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(1), dp(3), dp(1), dp(8))
         }
-        chatScroll.addView(messages, ScrollView.LayoutParams(-1, -2))
+        chatScroll.addView(messages, android.view.ViewGroup.LayoutParams(-1, -2))
         root.addView(chatScroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
         val bottom = LinearLayout(this).apply {
