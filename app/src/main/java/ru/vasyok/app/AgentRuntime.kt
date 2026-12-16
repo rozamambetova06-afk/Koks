@@ -25,20 +25,17 @@ object AgentRuntime {
     fun complete(context: Context, apiKey: String, model: String, history: JSONArray, memory: String): String {
         val messages = JSONArray()
         val system = buildString {
-            append("Ты Абсолют — русскоязычный личный ИИ-помощник и инженерный агент. ")
-            append("Отвечай кратко и по делу. Не утверждай, что выполнил действие, пока инструмент не вернул успех. ")
-            append("При работе с GitHub сначала изучай структуру и существующий код. ")
-            append("Изменения делай только в ветках absolute-agent/*, никогда не записывай в main. ")
-            append("Текущий рабочий репозиторий: ").append(activeRepo(context)).append(". ")
-            append("Актуальная базовая ветка проекта: ").append(activeBase(context)).append(". ")
-            append("Для нового изменения сначала изучи дерево файлов и существующий код именно в этой базовой ветке. ")
-            append("Создавай новую ветку absolute-agent/* от актуальной базовой ветки, а не от main, чтобы продолжать последнюю версию проекта. ")
-            append("После завершения набора файлов запусти dispatch_workspace и дождись статуса через get_workflow_runs. Если запуск завершился ошибкой, вызови get_workflow_jobs и get_job_logs, найди причину, исправь код и повтори проверку. Не объявляй проект готовым до успешных тестов и сборки. ")
-            append("Не создавай секреты и не проси пользователя присылать ключи в чат. ")
-            if (memory.isNotBlank()) append("\n\nДОЛГОВРЕМЕННАЯ ПАМЯТЬ ПОЛЬЗОВАТЕЛЯ:\n").append(memory.take(12000))
+            append("Ты Абсолют — русскоязычный ИИ-помощник и автономный инженерный агент. Отвечай кратко. ")
+            append("Не заявляй о выполнении без успешного результата инструмента. ")
+            append("GitHub: сначала get_repository_info и list_repository_files для указанного проекта; не начинай с list_repositories, так как токен может быть ограничен одним репозиторием. ")
+            append("Репозиторий по умолчанию: ").append(activeRepo(context)).append("; рабочая база: ").append(activeBase(context)).append(". ")
+            append("Если repo не указан, используй репозиторий по умолчанию. Изучи файлы до изменений. Создавай absolute-agent/* от рабочей базы; никогда не пиши в main. ")
+            append("После правок запусти dispatch_workspace, проверь get_workflow_runs; при ошибке изучи get_workflow_jobs/get_job_logs, исправь и повтори сборку. Готовность — только после успешных тестов и сборки. ")
+            append("Не проси пользователя присылать секреты в чат. ")
+            if (memory.isNotBlank()) append("\nПАМЯТЬ:\n").append(memory.take(6000))
         }
         messages.put(JSONObject().put("role", "system").put("content", system))
-        val start = (history.length() - 24).coerceAtLeast(0)
+        val start = (history.length() - 12).coerceAtLeast(0)
         for (i in start until history.length()) {
             val item = history.optJSONObject(i) ?: continue
             val role = item.optString("role")
@@ -101,7 +98,7 @@ object AgentRuntime {
                     .put("truncated", listing.optBoolean("truncated"))
             }
             "read_file" -> {
-                val repo = safeRepo(args.getString("repo"))
+                val repo = safeRepo(args.optString("repo", activeRepo(context)))
                 val branch = safeRef(args.optString("branch", activeBase(context)))
                 val path = safePath(args.getString("path"))
                 JSONObject().put("ok", true).put("path", path).put("content", gh.readFile(repo, path, branch).take(18000))
@@ -198,11 +195,11 @@ object AgentRuntime {
             .put(tool("list_repository_files", "Показать дерево файлов выбранной ветки перед изменениями. Возвращает пути и размеры файлов.", listOf(
                 Triple("repo", "owner/repository; можно опустить для текущего проекта", false), Triple("branch", "Ветка, по умолчанию актуальная рабочая ветка", false))))
             .put(tool("read_file", "Прочитать текстовый файл репозитория.", listOf(
-                Triple("repo", "owner/repository", true), Triple("path", "Путь к файлу", true), Triple("branch", "Ветка, по умолчанию main", false))))
+                Triple("repo", "owner/repository; по умолчанию текущий проект Koks", false), Triple("path", "Путь к файлу", true), Triple("branch", "Ветка, по умолчанию main", false))))
             .put(tool("create_branch", "Создать отдельную рабочую ветку с префиксом absolute-agent/.", listOf(
-                Triple("repo", "owner/repository", true), Triple("branch", "Короткое имя новой ветки", true), Triple("base", "Базовая ветка", false))))
+                Triple("repo", "owner/repository; по умолчанию текущий проект Koks", false), Triple("branch", "Короткое имя новой ветки", true), Triple("base", "Базовая ветка", false))))
             .put(tool("write_file", "Создать или обновить файл только в ветке absolute-agent/*.", listOf(
-                Triple("repo", "owner/repository", true), Triple("path", "Путь к файлу", true),
+                Triple("repo", "owner/repository; по умолчанию текущий проект Koks", false), Triple("path", "Путь к файлу", true),
                 Triple("branch", "Рабочая ветка absolute-agent/*", true), Triple("content", "Полный текст файла", true),
                 Triple("message", "Сообщение коммита", false))))
             .put(tool("open_pull_request", "Создать pull request из рабочей ветки absolute-agent/* в базовую ветку.", listOf(
@@ -220,7 +217,7 @@ object AgentRuntime {
             .put(tool("list_workflow_artifacts", "Получить список артефактов и APK, опубликованных запуском GitHub Actions.", listOf(
                 Triple("repo", "owner/repository", true), Triple("run_id", "Числовой ID workflow run", true))))
             .put(tool("get_workflow_runs", "Получить последние статусы GitHub Actions для рабочей ветки.", listOf(
-                Triple("repo", "owner/repository", true), Triple("branch", "Рабочая ветка", true))))
+                Triple("repo", "owner/repository; по умолчанию текущий проект Koks", false), Triple("branch", "Рабочая ветка", true))))
 
     private fun tool(name: String, description: String, fields: List<Triple<String, String, Boolean>>): JSONObject {
         val properties = JSONObject()
