@@ -20,9 +20,14 @@ object AgentRuntime {
         context.getSharedPreferences("absolute_workspace", Context.MODE_PRIVATE)
             .getString("active_repo", DEFAULT_REPOSITORY) ?: DEFAULT_REPOSITORY
 
-    private fun activeBase(context: Context): String =
-        context.getSharedPreferences("absolute_workspace", Context.MODE_PRIVATE)
-            .getString("active_base_branch", DEFAULT_BASE_BRANCH) ?: DEFAULT_BASE_BRANCH
+    private fun activeBase(context: Context): String {
+        val configured = context.getSharedPreferences("absolute_workspace", Context.MODE_PRIVATE)
+            .getString("active_base_branch", null)
+        // Migrate the previous development base to the latest reviewed workspace branch.
+        return if (configured.isNullOrBlank() || configured == "feature/absolute-agent-foundation") {
+            DEFAULT_BASE_BRANCH
+        } else configured
+    }
 
     fun complete(context: Context, apiKey: String, model: String, history: JSONArray, memory: String): String {
         val messages = JSONArray()
