@@ -21,6 +21,23 @@ class GitHubWorkspaceClient(private val token: String) {
         }
     }
 
+    /** Read repository metadata without relying on /user/repos, which may be unavailable to repo-scoped tokens. */
+    fun repositoryInfo(repo: String): JSONObject = JSONObject(request("GET", "/repos/$repo"))
+
+    /** List tracked files in a branch so the agent can inspect project structure before editing. */
+    fun listFiles(repo: String, ref: String): JSONObject {
+        val tree = JSONObject(request("GET", "/repos/$repo/git/trees/" + enc(ref) + "?recursive=1"))
+        val source = tree.optJSONArray("tree") ?: JSONArray()
+        val files = JSONArray()
+        for (i in 0 until source.length()) {
+            val item = source.optJSONObject(i) ?: continue
+            if (item.optString("type") == "blob") {
+                files.put(JSONObject().put("path", item.optString("path")).put("size", item.optLong("size")))
+            }
+        }
+        return JSONObject().put("files", files).put("truncated", tree.optBoolean("truncated"))
+    }
+
     /** Verify the exact selected repository directly; this also works with a token scoped to one repo. */
     fun checkRepositoryAccess(repo: String): JSONObject {
         val json = JSONObject(request("GET", "/repos/$repo"))
