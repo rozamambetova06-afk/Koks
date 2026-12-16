@@ -5,6 +5,20 @@ on:
   push:
     branches:
       - main
+      - "feature/**"
+      - "absolute-agent/**"
+  pull_request:
+    branches:
+      - main
+      - "feature/absolute-agent-foundation"
+
+permissions:
+  contents: read
+
+# Newer commits supersede queued builds on the same branch.
+concurrency:
+  group: android-build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -24,6 +38,9 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Compile and run unit tests
+        run: gradle testDebugUnitTest --stacktrace
+
       - name: Build debug APK
         run: gradle assembleDebug --stacktrace
 
@@ -33,3 +50,4 @@ jobs:
           name: Absolute-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          retention-days: 14
