@@ -75,10 +75,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         restoreHistory()
         registerDownloadReceiver()
         when {
+            SecureApiKeyStore.read(this).isNotBlank() -> setStatus("Облачный мозг Pemius подключён • можно общаться")
             modelFile.exists() && modelFile.length() > 300_000_000L -> loadLocalModel()
             downloadedModelFile.exists() && downloadedModelFile.length() > 300_000_000L -> verifyAndInstallDownloadedModel()
             prefs.contains("model_download_id") -> refreshDownloadStatus()
-            else -> setStatus("Нужно скачать модель (~398 МБ). Нажми отправить сообщение — загрузка продолжится в фоне.")
+            else -> setStatus("Подключи Pemius API в настройках или используй локальную модель.")
         }
     }
 
@@ -411,9 +412,44 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun sendCloudMessage(prompt: String, apiKey: String) {
+        addMessage("Ты", prompt)
+        history.put(JSONObject().put("role", "user").put("content", prompt))
+        persistHistory()
+        input.setText("")
+        send.isEnabled = false
+        val waiting = addMessage("Абсолют", "Подключаюсь к облачной нейросети…")
+        val historySnapshot = JSONArray(history.toString())
+        val model = prefs.getString("pemius_model", PemiusClient.DEFAULT_MODEL) ?: PemiusClient.DEFAULT_MODEL
+        scope.launch {
+            try {
+                val answer = withContext(Dispatchers.IO) {
+                    PemiusClient.complete(apiKey, model, historySnapshot)
+                }
+                messages.removeView(waiting.parent as View)
+                addMessage("Абсолют", answer)
+                history.put(JSONObject().put("role", "assistant").put("content", answer))
+                persistHistory()
+                if (prefs.getBoolean("auto_speak", false)) speakText(answer)
+                setStatus("Pemius • $model")
+            } catch (e: Exception) {
+                messages.removeView(waiting.parent as View)
+                addMessage("Абсолют", "Не удалось получить ответ от Pemius: ${e.message ?: "проверь API-ключ и баланс"}.")
+                setStatus("Ошибка облачного подключения • проверь интернет и настройки API")
+            } finally {
+                send.isEnabled = true
+            }
+        }
+    }
+
     private fun sendMessage() {
         val prompt = input.text.toString().trim()
         if (prompt.isEmpty()) return
+        val cloudKey = SecureApiKeyStore.read(this)
+        if (cloudKey.isNotBlank()) {
+            sendCloudMessage(prompt, cloudKey)
+            return
+        }
         if (localModel == null) {
             setStatus("Подготавливаю нейросеть. Сообщение отправится автоматически после запуска.")
             if (modelFile.exists()) loadLocalModel() else downloadAndLoadModel()
@@ -475,11 +511,53 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun showInfo() {
-        android.app.AlertDialog.Builder(this)
-            .setTitle("Абсолют • локальная версия")
-            .setMessage("Нейросеть Qwen 0.5B запускается на самом телефоне. Первый файл модели — около 398 МБ. Его можно скачать по Wi‑Fi или мобильной сети; Android продолжает загрузку в фоне и показывает уведомление. После загрузки чат работает без интернета. Ответы могут быть медленнее и проще, чем у облачных ИИ. История чата сохраняется на устройстве.")
-            .setPositiveButton("Понятно", null)
-            .show()
+        val keyInput = EditText(this).apply {
+            hint = "Вставь API-ключ Pemius"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(true)
+        }
+        val modelInput = EditText(this).apply {
+            hint = "ID модели, например gpt-6-luna"
+            setSingleLine(true)
+            setText(prefs.getString("pemius_model", PemiusClient.DEFAULT_MODEL))
+        }
+        val fields = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+            addView(label("API-ключ хранится на телефоне в зашифрованном виде через Android Keystore.", 12f, secondaryText))
+            addView(keyInput)
+            addView(label("Модель Pemius", 12f, secondaryText).apply { setPadding(0, dp(12), 0, 0) })
+            addView(modelInput)
+        }
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle("Абсолют • подключение Pemius")
+            .setView(fields)
+            .setPositiveButton("Сохранить и подключить", null)
+            .setNegativeButton("Закрыть", null)
+            .setNeutralButton("Удалить API-ключ", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val key = keyInput.text.toString().trim()
+                val model = modelInput.text.toString().trim().ifBlank { PemiusClient.DEFAULT_MODEL }
+                if (key.isNotBlank()) SecureApiKeyStore.save(this, key)
+                prefs.edit().putString("pemius_model", model).apply()
+                if (SecureApiKeyStore.read(this).isNotBlank()) {
+                    setStatus("Pemius подключён • отправь сообщение")
+                    Toast.makeText(this, "Настройки облачного ИИ сохранены.", Toast.LENGTH_SHORT).show()
+                } else {
+                    setStatus("API-ключ не задан • локальная модель доступна отдельно")
+                }
+                dialog.dismiss()
+            }
+            dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                SecureApiKeyStore.clear(this)
+                setStatus("API-ключ удалён • облачный режим отключён")
+                Toast.makeText(this, "Ключ удалён с устройства.", Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
+            }
+        }
+        dialog.show()
     }
 
     override fun onDestroy() {
