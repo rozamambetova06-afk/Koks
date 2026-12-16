@@ -48,7 +48,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
     }
     private val downloadedModelFile: File by lazy {
-        File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), modelFile.name)
+        File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir, modelFile.name)
     }
     private val history = JSONArray()
     private val bg = Color.rgb(13, 18, 29)
@@ -228,6 +228,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             .setNegativeButton("Позже", null)
             .setPositiveButton("Скачать") { _, _ ->
                 try {
+                    if (downloadedModelFile.exists()) downloadedModelFile.delete()
                     val request = DownloadManager.Request(Uri.parse(modelUrl))
                         .setTitle("Абсолют — загрузка нейросети")
                         .setDescription("Загружается модель Qwen (~398 МБ). Загрузка продолжится в фоне.")
