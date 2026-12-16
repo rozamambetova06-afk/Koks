@@ -179,22 +179,42 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun showGitHubConnectDialog() {
         val tokenInput = EditText(this).apply {
-            hint = "GitHub fine-grained token"
+            hint = "Вставь сюда скопированный ключ GitHub"
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
             setSingleLine(true)
         }
         val fields = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), dp(4))
-            addView(label("Подключение GitHub к Абсолюту", 16f, primaryText, true))
-            addView(label("Создай fine-grained token только для выбранного репозитория. Нужны Contents: read/write, Pull requests: read/write, Actions: read/write, Workflows: read/write, Metadata: read. Выбери доступ только к репозиторию rozamambetova06-afk/Koks. Токен будет зашифрован Android Keystore на этом телефоне.", 12f, secondaryText))
+            addView(label("Подключаем только твой проект Koks", 17f, primaryText, true))
+            addView(label(
+                "Сделай всего 3 шага:\n\n1. Нажми кнопку «Открыть GitHub» ниже.\n2. На странице GitHub создай ключ с названием Absolute-Koks. В Repository access выбери Only select repositories → Koks.\n3. В Repository permissions включи Contents, Actions, Pull requests и Workflows — Read and write. Metadata оставь Read-only. Нажми Generate token, скопируй ключ и вернись сюда.",
+                13f, secondaryText
+            ).apply { setPadding(0, dp(8), 0, dp(10)) })
+            val openGithub = Button(this@MainActivity).apply {
+                text = "1. Открыть GitHub для создания ключа"
+                isAllCaps = false
+                setOnClickListener {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/settings/personal-access-tokens/new")))
+                    } catch (_: Exception) {
+                        Toast.makeText(this@MainActivity, "Не удалось открыть GitHub. Открой github.com в браузере.", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+            addView(openGithub)
+            addView(label("После создания ключа вставь его сюда:", 13f, primaryText, true).apply {
+                setPadding(0, dp(12), 0, dp(4))
+            })
             addView(tokenInput)
-            addView(label("Не используй классический токен с доступом ко всем репозиториям.", 11f, accent))
+            addView(label("Ключ хранится зашифрованным только на этом телефоне. Не отправляй его никому.", 11f, accent)
+                .apply { setPadding(0, dp(8), 0, 0) })
         }
+        val scroll = ScrollView(this).apply { addView(fields) }
         val dialog = android.app.AlertDialog.Builder(this)
-            .setTitle("GitHub Workspace")
-            .setView(fields)
-            .setPositiveButton("Подключить и проверить", null)
+            .setTitle("Подключение GitHub")
+            .setView(scroll)
+            .setPositiveButton("2. Подключить мой Koks", null)
             .setNegativeButton("Закрыть", null)
             .setNeutralButton("Отключить", null)
             .create()
@@ -204,23 +224,27 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 if (entered.isNotBlank()) SecureGitHubTokenStore.save(this, entered)
                 val token = SecureGitHubTokenStore.read(this)
                 if (token.isBlank()) {
-                    Toast.makeText(this, "Вставь GitHub token.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "Сначала создай ключ на GitHub и вставь его в поле.", Toast.LENGTH_LONG).show()
                     return@setOnClickListener
                 }
                 dialog.dismiss()
-                setStatus("Проверяю подключение GitHub…")
+                setStatus("Проверяю доступ именно к проекту Koks…")
                 scope.launch {
                     try {
                         val repos = withContext(Dispatchers.IO) { GitHubWorkspaceClient(token).listRepositories() }
-                        val preview = repos.take(8).joinToString("\n") { "• ${it.fullName} (${it.defaultBranch})" }
-                        setStatus("GitHub подключён • репозиториев: ${repos.size}")
+                        val target = repos.firstOrNull { it.fullName.equals("rozamambetova06-afk/Koks", ignoreCase = true) }
+                        if (target == null) {
+                            SecureGitHubTokenStore.clear(this@MainActivity)
+                            throw IllegalStateException("GitHub не показал проект Koks. Проверь, что при создании ключа выбран именно Koks, и попробуй снова.")
+                        }
+                        setStatus("GitHub подключён • проект Koks готов")
                         android.app.AlertDialog.Builder(this@MainActivity)
-                            .setTitle("GitHub подключён")
-                            .setMessage(if (preview.isBlank()) "Доступных репозиториев не найдено." else preview)
-                            .setPositiveButton("Готово", null).show()
+                            .setTitle("Готово! GitHub подключён")
+                            .setMessage("Абсолют получил доступ к проекту Koks. Теперь можно просматривать сборки, скачивать APK и работать с файлами проекта.")
+                            .setPositiveButton("Отлично", null).show()
                     } catch (e: Exception) {
-                        setStatus("GitHub: ошибка подключения")
-                        Toast.makeText(this@MainActivity, e.message ?: "Не удалось подключиться", Toast.LENGTH_LONG).show()
+                        setStatus("GitHub: не удалось подключить Koks")
+                        Toast.makeText(this@MainActivity, e.message ?: "Не удалось подключиться. Проверь ключ и разрешения.", Toast.LENGTH_LONG).show()
                     }
                 }
             }
