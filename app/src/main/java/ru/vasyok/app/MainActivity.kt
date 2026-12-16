@@ -71,86 +71,118 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
 
     private fun showChat() {
+        // Full-height chat canvas with a compact, scrollable action bar.
+        window.statusBarColor = bg
+        window.navigationBarColor = bg
+        window.decorView.systemUiVisibility = 0
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setPadding(dp(10), dp(6), dp(10), dp(6))
             setBackgroundColor(bg)
+            fitsSystemWindows = true
         }
+
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(2), dp(4), dp(4))
+            setPadding(dp(3), dp(5), dp(3), dp(7))
         }
         val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        brand.addView(label("Абсолют", 23f, primaryText, true))
-        brand.addView(label("личный ИИ • голосовой режим", 11f, secondaryText))
+        brand.addView(label("Абсолют", 24f, primaryText, true))
+        brand.addView(label("твой личный ИИ-помощник", 11f, secondaryText))
         header.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
-        val settings = Button(this).apply {
-            text = "⚙"
-            isAllCaps = false
-            setOnClickListener { showInfo() }
-        }
-        header.addView(settings)
-        val githubButton = Button(this).apply {
-            text = "GitHub"
-            isAllCaps = false
-            textSize = 12f
-            setOnClickListener { showGitHubConnectDialog() }
-        }
-        header.addView(githubButton)
-        val buildsButton = Button(this).apply {
-            text = "Сборки"
-            isAllCaps = false
-            textSize = 12f
-            setOnClickListener { showBuilds() }
-        }
-        header.addView(buildsButton)
-        val memoryButton = Button(this).apply {
-            text = "Память"
-            isAllCaps = false
-            textSize = 12f
-            setOnClickListener { showMemoryEditor() }
-        }
-        header.addView(memoryButton)
-        voiceToggle = Button(this).apply {
-            isAllCaps = false
-            textSize = 12f
-            setOnClickListener {
-                autoSpeak = !autoSpeak
-                prefs.edit().putBoolean("auto_speak", autoSpeak).apply()
-                updateVoiceToggle()
-                if (!autoSpeak && ::tts.isInitialized) tts.stop()
-                Toast.makeText(this@MainActivity, if (autoSpeak) "Автоозвучивание включено" else "Автоозвучивание выключено", Toast.LENGTH_SHORT).show()
-            }
-        }
-        header.addView(voiceToggle)
-        updateVoiceToggle()
+        val online = label("●", 12f, Color.rgb(82, 205, 143), true)
+        online.setPadding(dp(8), 0, dp(5), 0)
+        header.addView(online)
         root.addView(header)
-        status = label("Подключение к облачному ИИ…", 12f, accent)
-        status.setPadding(dp(5), dp(5), dp(5), dp(8))
+
+        val actionsScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(5))
+        }
+        fun actionButton(symbol: String, description: String, click: () -> Unit): Button =
+            Button(this).apply {
+                text = symbol
+                contentDescription = description
+                textSize = 17f
+                isAllCaps = false
+                minWidth = dp(48)
+                minimumWidth = dp(48)
+                minHeight = dp(42)
+                setPadding(dp(7), 0, dp(7), 0)
+                setTextColor(primaryText)
+                setBackgroundColor(panel)
+                setOnClickListener { click() }
+                val lp = LinearLayout.LayoutParams(dp(48), dp(42))
+                lp.setMargins(0, 0, dp(6), 0)
+                actions.addView(this, lp)
+            }
+
+        actionButton("⚙", "Настройки и подключение Pemius") { showInfo() }
+        actionButton("⌘", "Подключить GitHub") { showGitHubConnectDialog() }
+        actionButton("▣", "Сборки и APK") { showBuilds() }
+        actionButton("▤", "Память Абсолюта") { showMemoryEditor() }
+        voiceToggle = actionButton(if (autoSpeak) "🔊" else "🔇", "Включить или выключить озвучивание") {
+            autoSpeak = !autoSpeak
+            prefs.edit().putBoolean("auto_speak", autoSpeak).apply()
+            updateVoiceToggle()
+            if (!autoSpeak && ::tts.isInitialized) tts.stop()
+            Toast.makeText(this@MainActivity, if (autoSpeak) "Автоозвучивание включено" else "Автоозвучивание выключено", Toast.LENGTH_SHORT).show()
+        }
+        updateVoiceToggle()
+        actionsScroll.addView(actions)
+        root.addView(actionsScroll)
+
+        status = label("Подключение к облачному ИИ…", 11f, accent)
+        status.setPadding(dp(5), dp(2), dp(5), dp(7))
         root.addView(status)
-        val scroll = ScrollView(this)
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+            setPadding(0, dp(2), 0, dp(8))
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+        }
         messages = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(2), dp(4), dp(2), dp(8))
+            setPadding(dp(1), dp(3), dp(1), dp(8))
         }
-        scroll.addView(messages)
+        scroll.addView(messages, ScrollView.LayoutParams(-1, -2))
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(7), dp(5), dp(5), dp(5))
             setBackgroundColor(panel)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(panel)
+                cornerRadius = dp(24).toFloat()
+                setStroke(dp(1), Color.rgb(48, 62, 82))
+            }
         }
         input = EditText(this).apply {
-            hint = "Напиши Абсолюту…"
-            textSize = 15f
+            hint = "Сообщение для Абсолюта…"
+            textSize = 16f
             setTextColor(primaryText)
             setHintTextColor(secondaryText)
             minLines = 1
-            maxLines = 4
+            maxLines = 5
             background = null
-            setPadding(dp(8), dp(7), dp(8), dp(7))
+            setPadding(dp(10), dp(8), dp(8), dp(8))
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEND) {
+                    sendMessage()
+                    true
+                } else false
+            }
         }
         val mic = Button(this).apply {
             text = "🎙"
@@ -158,23 +190,27 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             isAllCaps = false
             setTextColor(Color.WHITE)
             setBackgroundColor(Color.rgb(65, 83, 112))
-            contentDescription = "Говорить с Абсолютом"
+            contentDescription = "Голосовой ввод"
             setOnClickListener { startVoiceInput() }
         }
         send = Button(this).apply {
             text = "➤"
-            textSize = 19f
+            textSize = 21f
             isAllCaps = false
             setTextColor(Color.WHITE)
             setBackgroundColor(Color.rgb(48, 112, 184))
+            contentDescription = "Отправить сообщение"
             setOnClickListener { sendMessage() }
         }
         bottom.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
-        bottom.addView(mic, LinearLayout.LayoutParams(dp(52), dp(46)))
-        bottom.addView(send, LinearLayout.LayoutParams(dp(52), dp(46)))
-        root.addView(bottom)
+        bottom.addView(mic, LinearLayout.LayoutParams(dp(48), dp(46)))
+        bottom.addView(send, LinearLayout.LayoutParams(dp(48), dp(46)))
+        val bottomLp = LinearLayout.LayoutParams(-1, -2)
+        bottomLp.setMargins(0, dp(4), 0, dp(2))
+        root.addView(bottom, bottomLp)
+
         setContentView(root)
-        if (history.length() == 0) addMessage("Абсолют", "Привет! Я Абсолют. Подключи API-ключ Pemius в настройках, и мы сможем общаться.")
+        if (history.length() == 0) addMessage("Абсолют", "Привет! Я Абсолют. Напиши, что нужно сделать — помогу разобраться и выполнить задачу.")
     }
 
     private fun showGitHubConnectDialog() {
@@ -479,8 +515,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             speak.setOnClickListener { speakText(body) }
             wrap.addView(speak)
         }
-        val lp = LinearLayout.LayoutParams(-1, -2)
-        lp.setMargins(0, dp(4), 0, dp(4))
+        val lp = LinearLayout.LayoutParams(
+            if (isUser) (resources.displayMetrics.widthPixels * 0.88f).toInt() else -1, -2
+        )
+        lp.gravity = if (isUser) Gravity.END else Gravity.START
+        lp.setMargins(if (isUser) dp(34) else 0, dp(5), if (isUser) 0 else dp(10), dp(5))
+        wrap.background = android.graphics.drawable.GradientDrawable().apply {
+            setColor(if (isUser) userBubble else botBubble)
+            cornerRadius = dp(18).toFloat()
+        }
         messages.addView(wrap, lp)
         return content
     }
