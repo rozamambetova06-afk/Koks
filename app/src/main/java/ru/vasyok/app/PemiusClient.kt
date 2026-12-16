@@ -2,7 +2,9 @@ package ru.vasyok.app
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.util.UUID
 
@@ -48,14 +50,32 @@ object PemiusClient {
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val response = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             if (code !in 200..299) {
-                val detail = try { JSONObject(response).optString("error", response) } catch (_: Exception) { response }
-                throw IllegalStateException("Pemius API ($code): ${detail.take(350)}")
+                val detail = try {
+                    val error = JSONObject(response).opt("error")
+                    when (error) {
+                        is JSONObject -> error.optString("message", error.toString())
+                        null -> response
+                        else -> error.toString()
+                    }
+                } catch (_: Exception) { response }
+                val explanation = when (code) {
+                    522, 524 -> "Сервер Pemius не отвечает вовремя. Это сбой на стороне сервера или его маршрута, а не подтверждение ошибки API-ключа. Не меняй ключ; попробуй позже."
+                    401 -> "Pemius отклонил авторизацию. Проверь API-ключ в настройках."
+                    429 -> "Pemius ограничил частоту запросов или исчерпан лимит. Попробуй позже."
+                    in 500..599 -> "Временная ошибка сервера Pemius. Попробуй позже."
+                    else -> detail.take(250)
+                }
+                throw IllegalStateException("Pemius API ($code): $explanation")
             }
             val json = JSONObject(response)
             val answer = json.optJSONArray("choices")
                 ?.optJSONObject(0)?.optJSONObject("message")?.optString("content").orEmpty()
             if (answer.isBlank()) throw IllegalStateException("API вернул пустой ответ.")
             answer
+        } catch (_: SocketTimeoutException) {
+            throw IllegalStateException("Истекло время ожидания ответа Pemius. Сервер не успел ответить; повтори попытку позже.")
+        } catch (e: IOException) {
+            throw IllegalStateException("Не удалось связаться с Pemius: ${e.message ?: "ошибка сети"}. Проверь интернет или попробуй позже.")
         } finally {
             connection.disconnect()
         }
