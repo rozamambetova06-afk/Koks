@@ -11,7 +11,7 @@
             <action android:name="android.intent.action.TTS_SERVICE"/>
         </intent>
     </queries>
-    <application android:theme="@android:style/Theme.Material.NoActionBar" android:label="AI Механик" android:usesCleartextTraffic="false">
+    <application android:theme="@style/Theme.AIMechanic" android:label="AI Механик" android:usesCleartextTraffic="false">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
