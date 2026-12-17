@@ -3,6 +3,9 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val ciVersionCode = providers.environmentVariable("GITHUB_RUN_NUMBER")
+    .orNull?.toIntOrNull() ?: 4
+
 android {
     namespace = "ru.vasyok.app"
     compileSdk = 35
@@ -11,9 +14,30 @@ android {
         applicationId = "ru.absolute.assistant"
         minSdk = 24
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0-cloud"
+        versionCode = ciVersionCode
+        versionName = "0.4.$ciVersionCode"
         ndk { abiFilters += "arm64-v8a" }
+    }
+
+    signingConfigs {
+        create("stableRelease") {
+            val storePath = providers.environmentVariable("ABSOLUTE_KEYSTORE_PATH").orNull
+                ?: error("ABSOLUTE_KEYSTORE_PATH is required for a stable release signature")
+            storeFile = file(storePath)
+            storePassword = providers.environmentVariable("ABSOLUTE_KEYSTORE_PASSWORD").orNull
+                ?: error("ABSOLUTE_KEYSTORE_PASSWORD is required")
+            keyAlias = providers.environmentVariable("ABSOLUTE_KEY_ALIAS").orNull
+                ?: error("ABSOLUTE_KEY_ALIAS is required")
+            keyPassword = providers.environmentVariable("ABSOLUTE_KEY_PASSWORD").orNull
+                ?: error("ABSOLUTE_KEY_PASSWORD is required")
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            signingConfig = signingConfigs.getByName("stableRelease")
+            isMinifyEnabled = false
+        }
     }
 
     compileOptions {
