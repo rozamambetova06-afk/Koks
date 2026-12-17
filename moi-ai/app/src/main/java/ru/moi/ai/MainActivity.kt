@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
@@ -139,7 +140,7 @@ fun MoiAiApp() {
     }
     var tts by remember { mutableStateOf<TextToSpeech?>(null) }
     DisposableEffect(Unit) {
-        val engine = TextToSpeech(context) { result -> if (result == TextToSpeech.SUCCESS) engineLanguage@ run { tts?.language = Locale("ru", "RU") } }
+        val engine = TextToSpeech(context) { result -> if (result == TextToSpeech.SUCCESS) tts?.language = Locale("ru", "RU") }
         tts = engine
         onDispose { engine.stop(); engine.shutdown() }
     }
@@ -156,7 +157,7 @@ fun MoiAiApp() {
         if (apiKey.isBlank() || model.isBlank()) throw IllegalStateException("Сначала укажи API-ключ и модель Pemius в настройках.")
         val messages = JSONArray().put(JSONObject().put("role","system").put("content",system))
         if (includeHistory) history.takeLast(24).forEach { messages.put(JSONObject().put("role",it.role).put("content",it.text)) }
-        else messages.put(JSONObject().put("role","user").put("content",user))
+        if (!includeHistory || history.lastOrNull()?.text != user) messages.put(JSONObject().put("role","user").put("content",user))
         val body = JSONObject().put("model",model.trim()).put("messages",messages).put("temperature",0.65)
         val req = Request.Builder().url(endpoint.trim()).header("Authorization","Bearer ${apiKey.trim()}")
             .header("Content-Type","application/json").post(body.toString().toRequestBody("application/json".toMediaType())).build()
@@ -263,7 +264,7 @@ $journal
                     2 -> Column(Modifier.verticalScroll(rememberScrollState())) {
                         Text("Задачи и ближайшие шаги",style=MaterialTheme.typography.titleLarge)
                         OutlinedTextField(taskInput,{taskInput=it},Modifier.fillMaxWidth(),label={Text("Что нужно сделать?")})
-                        Button(onClick=if(taskInput.isNotBlank()){taskItems.add(taskInput.trim());taskInput="";saveList("tasks",taskItems)}) { Text("Добавить задачу") }
+                        Button(onClick={if(taskInput.isNotBlank()){taskItems.add(taskInput.trim());taskInput="";saveList("tasks",taskItems)}}) { Text("Добавить задачу") }
                         taskItems.forEachIndexed { i,t -> Row(verticalAlignment=Alignment.CenterVertically) { Text(t,Modifier.weight(1f)); IconButton(onClick={taskItems.removeAt(i);saveList("tasks",taskItems)}) { Icon(Icons.Default.Check,"Выполнено / удалить") } } }
                         Text("Отмечай выполненное нажатием на галочку. Удалённые задачи исчезают из списка.",style=MaterialTheme.typography.bodySmall)
                     }
