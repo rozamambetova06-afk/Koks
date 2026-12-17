@@ -220,6 +220,8 @@ ${financeItems.takeLast(30).joinToString("; ")}
 $financeNote
 ПОСЛЕДНИЕ ЗАМЕТКИ О ДНЕ:
 $journal
+РЕКОМЕНДАЦИИ ПО СОБСТВЕННОМУ УЛУЧШЕНИЮ ПОСЛЕ САМОПРОВЕРКИ:
+$selfAudit
 ПРАВИЛА: давай конкретный следующий шаг, если это уместно. Если не хватает важного контекста — задай один ясный вопрос. Помогай пользователю самому принимать решения."""
                 val answer=askModel(system,question,true)
                 history.add(ChatLine("assistant",answer)); saveHistory()
