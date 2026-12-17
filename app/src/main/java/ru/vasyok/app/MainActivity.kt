@@ -620,7 +620,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         send.isEnabled = false
         val waiting = addMessage("Абсолют", "Подключаюсь к облачной нейросети…")
         val historySnapshot = JSONArray(history.toString())
-        val model = PemiusClient.DEFAULT_MODEL
+        val model = prefs.getString("model", PemiusClient.DEFAULT_MODEL)?.trim().orEmpty().ifBlank { PemiusClient.DEFAULT_MODEL }
         scope.launch {
             try {
                 val answer = withContext(Dispatchers.IO) {
@@ -715,11 +715,20 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
             setSingleLine(true)
         }
+        val modelInput = EditText(this).apply {
+            setText(prefs.getString("model", PemiusClient.DEFAULT_MODEL) ?: PemiusClient.DEFAULT_MODEL)
+            hint = "claude-sonnet-5-5"
+            setSingleLine(true)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT
+        }
         val fields = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), dp(4))
             addView(label("API-ключ хранится на телефоне в зашифрованном виде через Android Keystore.", 12f, secondaryText))
+            addView(label("API-ключ Pemius", 13f, accent))
             addView(keyInput)
+            addView(label("Модель Pemius (ID)", 13f, accent).apply { setPadding(0, dp(10), 0, 0) })
+            addView(modelInput)
             val testKey = Button(this@MainActivity).apply {
                 text = "Проверить API-ключ"
                 isAllCaps = false
@@ -733,7 +742,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         scope.launch {
                             try {
                                 val result = withContext(Dispatchers.IO) {
-                                    PemiusClient.validateKey(candidate)
+                                    PemiusClient.validateKey(candidate, modelInput.text.toString().trim().ifBlank { PemiusClient.DEFAULT_MODEL })
                                 }
                                 setStatus(result)
                                 Toast.makeText(this@MainActivity, result, Toast.LENGTH_LONG).show()
@@ -748,7 +757,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 }
             }
             addView(testKey)
-            addView(label("Модель: GPT 6.1 Sol", 13f, accent).apply { setPadding(0, dp(12), 0, 0) })
+            addView(label("Текущая модель: Claude Sonnet 5.5", 12f, secondaryText).apply { setPadding(0, dp(8), 0, 0) })
         }
         val dialog = android.app.AlertDialog.Builder(this)
             .setTitle("Абсолют • подключение Pemius")
@@ -761,6 +770,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val key = keyInput.text.toString().trim()
                 if (key.isNotBlank()) SecureApiKeyStore.save(this, key)
+                val selectedModel = modelInput.text.toString().trim().ifBlank { PemiusClient.DEFAULT_MODEL }
+                prefs.edit().putString("model", selectedModel).apply()
                 if (SecureApiKeyStore.read(this).isNotBlank()) {
                     setStatus("API-ключ сохранён • требуется проверка Pemius")
                     Toast.makeText(this, "Ключ сохранён. Нажми «Проверить API-ключ», чтобы подтвердить подключение.", Toast.LENGTH_LONG).show()
