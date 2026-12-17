@@ -99,6 +99,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var scanning = false
     private var lastScanAt = 0L
     private var lastSpokenLabel = ""
+    @Volatile private var lastFrameJpeg: ByteArray? = null
+    @Volatile private var lastDetectedLabels: List<String> = emptyList()
     private val requestInFlight = AtomicBoolean(false)
     private val cameraExecutor = Executors.newSingleThreadExecutor()
     private val http = OkHttpClient.Builder()
@@ -186,6 +188,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             (it as Button).text = if (speakEnabled) "🔊 Озвучка: ВКЛ" else "🔇 Озвучка: ВЫКЛ"
             if (!speakEnabled && ttsReady) tts.stop()
         }, LinearLayout.LayoutParams(0, -2, 1f))
+        row2.addView(makeButton("Исправить") { correctionDialog() }, LinearLayout.LayoutParams(0, -2, 1f))
         row2.addView(makeButton("API-ключ") { keyDialog() }, LinearLayout.LayoutParams(0, -2, 1f))
         root.addView(row2)
         setContentView(root)
@@ -338,6 +341,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val jpeg = imageToJpeg(image) ?: return
         lastScanAt = now
         requestInFlight.set(true)
+        lastFrameJpeg = jpeg.first
         val b64 = android.util.Base64.encodeToString(jpeg.first, android.util.Base64.NO_WRAP)
         analyzeWithVision(b64, jpeg.second.first, jpeg.second.second)
     }
@@ -394,6 +398,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun analyzeWithVision(base64: String, frameWidth: Int, frameHeight: Int) {
         val vehicle = profile.selectedItem?.toString() ?: "автомобиль"
+        val correctionContext = loadRecentCorrections()
         val prompt = """
             Ты анализируешь кадр камеры механика. Транспорт выбран пользователем: $vehicle.
             Найди только те автомобильные детали и узлы, которые действительно различимы на изображении.
@@ -401,6 +406,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             Верни СТРОГО JSON без markdown: {"objects":[{"label":"короткое название детали по-русски","confidence":0.0,"box":[x,y,width,height],"note":"короткое пояснение"}],"summary":"одно короткое предложение"}.
             Координаты box нормализованы от 0 до 1 относительно всего изображения: x,y — левый верхний угол, width,height — размеры рамки.
             Максимум 6 объектов. Если детали неразличимы, верни пустой objects и объясни это в summary.
+            Учитывай подтверждённые пользователем поправки из его локальной истории (это примеры, а не безусловные правила):
+            $correctionContext
         """.trimIndent()
         val content = JSONArray()
             .put(JSONObject().put("type", "text").put("text", prompt))
@@ -435,6 +442,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val summary = result.optString("summary", "Анализ кадра завершён")
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
+                    lastDetectedLabels = found.map { it.label }
                     overlay.show(found, frameWidth, frameHeight)
                     answer.text = if (notes.isEmpty()) summary else "$summary\n\n" + notes.joinToString("\n")
                     status.text = if (found.isEmpty()) "На кадре нет уверенно распознанных деталей • повторяю анализ" else "Найдено объектов: ${found.size} • Pemius Vision"
@@ -455,6 +463,100 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 requestInFlight.set(false)
             }
         }.start()
+    }
+
+
+    private fun correctionDialog() {
+        val frame = lastFrameJpeg
+        if (frame == null) {
+            status.text = "Сначала включи сканирование и дождись анализа кадра"
+            return
+        }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 8, 24, 0)
+        }
+        val predicted = EditText(this).apply {
+            hint = "Что приложение распознало неверно?"
+            setText(lastDetectedLabels.joinToString(", "))
+        }
+        val correct = EditText(this).apply {
+            hint = "Как правильно называется деталь?"
+        }
+        val note = EditText(this).apply {
+            hint = "Уточнение (необязательно)"
+        }
+        panel.addView(predicted)
+        panel.addView(correct)
+        panel.addView(note)
+        AlertDialog.Builder(this)
+            .setTitle("Обучение на твоей поправке")
+            .setMessage("Поправка и кадр сохранятся только на телефоне. Они будут использоваться как примеры в следующих запросах. Это не меняет веса нейросети автоматически.")
+            .setView(panel)
+            .setPositiveButton("Сохранить") { _, _ ->
+                val correction = correct.text.toString().trim()
+                if (correction.isBlank()) {
+                    status.text = "Введи правильное название детали"
+                    return@setPositiveButton
+                }
+                try {
+                    saveCorrection(frame, predicted.text.toString().trim(), correction, note.text.toString().trim())
+                    status.text = "Поправка сохранена • буду учитывать её в следующих анализах"
+                    answer.text = "Запомнил поправку: $correction"
+                } catch (e: Exception) {
+                    status.text = "Не удалось сохранить поправку: ${e.message}"
+                }
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun correctionFile() = java.io.File(filesDir, "mechanic_corrections.jsonl")
+
+    private fun saveCorrection(frame: ByteArray, predicted: String, corrected: String, note: String) {
+        val directory = java.io.File(filesDir, "correction_images")
+        if (!directory.exists() && !directory.mkdirs()) throw IOException("Не удалось создать папку примеров")
+        val id = UUID.randomUUID().toString()
+        val imageFile = java.io.File(directory, "$id.jpg")
+        imageFile.writeBytes(frame)
+        val record = JSONObject().apply {
+            put("id", id)
+            put("vehicle", profile.selectedItem?.toString() ?: "не указан")
+            put("image", "correction_images/$id.jpg")
+            put("predicted", predicted)
+            put("corrected", corrected)
+            put("note", note)
+            put("created_at", System.currentTimeMillis())
+        }
+        try {
+            correctionFile().appendText(record.toString() + "\\n")
+        } catch (e: Exception) {
+            imageFile.delete()
+            throw e
+        }
+        // Keep the private on-device correction set bounded.
+        val lines = correctionFile().readLines()
+        if (lines.size > 100) {
+            val removed = lines.take(lines.size - 100)
+            removed.forEach { line ->
+                try {
+                    val old = JSONObject(line)
+                    java.io.File(filesDir, old.optString("image")).delete()
+                } catch (_: Exception) { }
+            }
+            correctionFile().writeText(lines.takeLast(100).joinToString("\\n", postfix = "\\n"))
+        }
+    }
+
+    private fun loadRecentCorrections(): String {
+        val file = correctionFile()
+        if (!file.exists()) return "Пока нет поправок пользователя."
+        return file.readLines().takeLast(8).mapNotNull { line ->
+            try {
+                val item = JSONObject(line)
+                "Для ${item.optString("vehicle")}: вместо «${item.optString("predicted")}» пользователь подтвердил «${item.optString("corrected")}». Примечание: ${item.optString("note")}"
+            } catch (_: Exception) { null }
+        }.joinToString("\\n").ifBlank { "Пока нет поправок пользователя." }
     }
 
     private fun executePemius(payload: JSONObject, onSuccess: (String) -> Unit) {
