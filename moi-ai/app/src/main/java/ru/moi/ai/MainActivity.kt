@@ -177,7 +177,7 @@ fun MoiAiApp() {
         val authHeader = "Bearer ${apiKey.trim()}"
         return withContext(Dispatchers.IO) {
             val req = Request.Builder().url(apiUrl).header("Authorization",authHeader)
-                .header("Content-Type","application/json").post(body.toString().toRequestBody("application/json".toMediaType())).build()
+                .header("Content-Type","application/json").header("Idempotency-Key", UUID.randomUUID().toString()).post(body.toString().toRequestBody("application/json".toMediaType())).build()
             client.newCall(req).execute().use { response ->
                 val raw=response.body?.string().orEmpty()
                 if(!response.isSuccessful) throw IllegalStateException("Pemius HTTP ${response.code}: ${raw.take(300)}")
