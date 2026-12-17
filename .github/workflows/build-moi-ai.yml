@@ -1,58 +1,80 @@
-name: Build Moi AI APK
+name: Build Absolute APK
+
 on:
   push:
-    branches: [ "moi-ai", "moi-ai-autonomous-workspace" ]
+    branches: [ "moi-ai-autonomous-workspace" ]
     paths:
-      - "moi-ai/**"
+      - "app/**"
+      - "*.gradle.kts"
+      - "gradle.properties"
       - ".github/workflows/build-moi-ai.yml"
   workflow_dispatch:
-    inputs:
-      project_dir:
-        description: "Папка Android-проекта относительно корня репозитория"
-        required: false
-        default: "moi-ai"
-        type: string
+
 permissions:
   contents: read
+
 concurrency:
-  group: moi-ai-${{ github.ref }}
+  group: absolute-android-${{ github.ref }}
   cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.7"
-      - name: Validate project directory
-        id: project
+
+      - name: Prepare persistent signing key
         env:
-          REQUESTED_DIR: ${{ inputs.project_dir || 'moi-ai' }}
+          KEYSTORE_B64: ${{ secrets.ABSOLUTE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ABSOLUTE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ABSOLUTE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ABSOLUTE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          PROJECT_DIR="$(realpath -m "$REQUESTED_DIR")"
-          ROOT="$(realpath .)"
-          case "$PROJECT_DIR" in "$ROOT"/*) ;; *) echo "Project directory must be inside repository"; exit 1 ;; esac
-          test -f "$PROJECT_DIR/settings.gradle.kts" -o -f "$PROJECT_DIR/settings.gradle"
-          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-      - name: Run unit tests
-        working-directory: ${{ steps.project.outputs.dir }}
-        run: gradle testDebugUnitTest --stacktrace
-      - name: Build APK
-        working-directory: ${{ steps.project.outputs.dir }}
-        run: gradle assembleDebug --stacktrace
-      - name: Verify APK exists
-        env:
-          PROJECT_DIR: ${{ steps.project.outputs.dir }}
-        run: test -s "$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
-      - uses: actions/upload-artifact@v4
+          for name in KEYSTORE_B64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Persistent signing is not configured. Add the four ABSOLUTE_* repository secrets before building."
+              exit 1
+            fi
+          done
+          echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/absolute-release.jks"
+          test -s "$RUNNER_TEMP/absolute-release.jks"
+          echo "ABSOLUTE_KEYSTORE_PATH=$RUNNER_TEMP/absolute-release.jks" >> "$GITHUB_ENV"
+          echo "ABSOLUTE_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "ABSOLUTE_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "ABSOLUTE_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
-          name: MoiAI-debug-APK
-          path: ${{ steps.project.outputs.dir }}/app/build/outputs/apk/debug/app-debug.apk
+          gradle-version: "8.7"
+
+      - name: Run unit tests
+        run: gradle testDebugUnitTest --stacktrace
+
+      - name: Build signed release APK
+        run: gradle assembleRelease --stacktrace
+
+      - name: Verify package, version and signature
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -E "package: name='ru.absolute.assistant'.*versionCode='[0-9]+'"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK"
+
+      - name: Upload installable APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Absolute-update-${{ github.run_number }}
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
