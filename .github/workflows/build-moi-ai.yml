@@ -31,7 +31,8 @@ jobs:
       - name: Verify APK identity
         run: |
           test -s app/build/outputs/apk/debug/app-debug.apk
-          aapt dump badging app/build/outputs/apk/debug/app-debug.apk | grep -q "package: name='ru.moi.ai'"
+          AAPT=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n1)
+          "$AAPT" dump badging app/build/outputs/apk/debug/app-debug.apk | grep -q "package: name='ru.moi.ai'"
       - uses: actions/upload-artifact@v4
         with:
           name: MoiAI-debug-APK
