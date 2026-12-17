@@ -50,7 +50,7 @@ data class ChatLine(val role: String, val text: String)
 
 private fun makeDiagnostic(error: Throwable, endpoint: String, model: String, route: String): String {
     val raw = (error.message ?: error.javaClass.simpleName).replace(Regex("(?i)Bearer\\s+[^\\s,]+"), "Bearer [скрыт]")
-        .replace(Regex("(?i)(api[_-]?key|token)[=: ]+[^\\s,]+"), "\\$1=[скрыто]").take(500)
+        .replace(Regex("(?i)(api[_-]?key|token)[=: ]+[^\\s,]+"), "секрет=[скрыто]").take(500)
     val statusCode = Regex("(?:HTTP |API \\()([0-9]{3})").find(raw)?.groupValues?.getOrNull(1)?.toIntOrNull()
     val cause = generateSequence(error as Throwable?) { it.cause }.toList()
     val unknownHost = cause.any { it is java.net.UnknownHostException } || raw.contains("Unable to resolve host", true)
