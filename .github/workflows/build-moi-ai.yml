@@ -1,0 +1,81 @@
+name: Build Absolute APK
+
+on:
+  push:
+    branches: [ "moi-ai-autonomous-workspace" ]
+    paths:
+      - "app/**"
+      - "*.gradle.kts"
+      - "gradle.properties"
+      - ".github/workflows/build-moi-ai.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: absolute-android-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Prepare persistent signing key
+        env:
+          ABSOLUTE_SIGNING_KEY: ${{ secrets.ABSOLUTE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ABSOLUTE_SIGNING_KEY" ]; then
+            echo "::error::Add the ABSOLUTE_SIGNING_KEY repository secret."
+            exit 1
+          fi
+          printf '%s' "$ABSOLUTE_SIGNING_KEY" | base64 --decode > "$RUNNER_TEMP/signing.json"
+          python3 - "$RUNNER_TEMP/signing.json" "$RUNNER_TEMP/absolute-release.jks" <<'PY'
+          import json,sys,base64
+          data=json.load(open(sys.argv[1]))
+          open(sys.argv[2],"wb").write(base64.b64decode(data["keystoreBase64"]))
+          with open(sys.argv[1]+".env","w") as f:
+              for k,v in [("ABSOLUTE_KEYSTORE_PASSWORD",data["storePassword"]),("ABSOLUTE_KEY_ALIAS",data["keyAlias"]),("ABSOLUTE_KEY_PASSWORD",data["keyPassword"])]:
+                  f.write(f"{k}={v}\n")
+          PY
+          test -s "$RUNNER_TEMP/absolute-release.jks"
+          echo "ABSOLUTE_KEYSTORE_PATH=$RUNNER_TEMP/absolute-release.jks" >> "$GITHUB_ENV"
+          cat "$RUNNER_TEMP/signing.json.env" >> "$GITHUB_ENV"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Run unit tests
+        run: gradle testDebugUnitTest --stacktrace
+
+      - name: Build signed release APK
+        run: gradle assembleRelease --stacktrace
+
+      - name: Verify package, version and signature
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -E "package: name='ru.absolute.assistant'.*versionCode='[0-9]+'"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK"
+
+      - name: Upload installable APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Absolute-update-${{ github.run_number }}
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
