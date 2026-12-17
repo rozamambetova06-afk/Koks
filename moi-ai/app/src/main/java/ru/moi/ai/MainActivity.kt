@@ -164,18 +164,22 @@ fun MoiAiApp() {
         memory = memoryDraft
         status = "Данные сохранены в защищённом хранилище телефона."
     }
-    suspend fun askModel(system: String, user: String, includeHistory: Boolean = false): String = withContext(Dispatchers.IO) {
+    suspend fun askModel(system: String, user: String, includeHistory: Boolean = false): String {
         if (apiKey.isBlank() || model.isBlank()) throw IllegalStateException("Сначала укажи API-ключ и модель Pemius в настройках.")
         val messages = JSONArray().put(JSONObject().put("role","system").put("content",system))
         if (includeHistory) history.takeLast(24).forEach { messages.put(JSONObject().put("role",it.role).put("content",it.text)) }
         if (!includeHistory || history.lastOrNull()?.text != user) messages.put(JSONObject().put("role","user").put("content",user))
         val body = JSONObject().put("model",model.trim()).put("messages",messages).put("temperature",0.65)
-        val req = Request.Builder().url(endpoint.trim()).header("Authorization","Bearer ${apiKey.trim()}")
-            .header("Content-Type","application/json").post(body.toString().toRequestBody("application/json".toMediaType())).build()
-        client.newCall(req).execute().use { response ->
-            val raw=response.body?.string().orEmpty()
-            if(!response.isSuccessful) throw IllegalStateException("Pemius HTTP ${response.code}: ${raw.take(300)}")
-            JSONObject(raw).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content").trim()
+        val apiUrl = endpoint.trim()
+        val authHeader = "Bearer ${apiKey.trim()}"
+        return withContext(Dispatchers.IO) {
+            val req = Request.Builder().url(apiUrl).header("Authorization",authHeader)
+                .header("Content-Type","application/json").post(body.toString().toRequestBody("application/json".toMediaType())).build()
+            client.newCall(req).execute().use { response ->
+                val raw=response.body?.string().orEmpty()
+                if(!response.isSuccessful) throw IllegalStateException("Pemius HTTP ${response.code}: ${raw.take(300)}")
+                JSONObject(raw).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content").trim()
+            }
         }
     }
     val speechLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
