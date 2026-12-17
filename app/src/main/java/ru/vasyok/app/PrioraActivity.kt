@@ -105,7 +105,13 @@ class PrioraActivity : Activity(), TextToSpeech.OnInitListener {
         })
         val back = Button(this).apply {
             text = "Открыть чат Абсолюта"; isAllCaps = false
-            setOnClickListener { finish() }
+            setOnClickListener {
+                try {
+                    startActivity(Intent(this@PrioraActivity, MainActivity::class.java))
+                } catch (e: Exception) {
+                    Toast.makeText(this@PrioraActivity, "Не удалось открыть чат: ${e.message ?: "ошибка запуска"}", Toast.LENGTH_LONG).show()
+                }
+            }
         }
         root.addView(back)
         setContentView(root)
