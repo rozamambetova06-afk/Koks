@@ -48,6 +48,31 @@ import java.util.concurrent.TimeUnit
 
 data class ChatLine(val role: String, val text: String)
 
+private fun makeDiagnostic(error: Throwable, endpoint: String, model: String, route: String): String {
+    val raw = (error.message ?: error.javaClass.simpleName).replace(Regex("(?i)Bearer\\s+[^\\s,]+"), "Bearer [скрыт]")
+        .replace(Regex("(?i)(api[_-]?key|token)[=: ]+[^\\s,]+"), "$1=[скрыто]").take(500)
+    val statusCode = Regex("(?:HTTP |API \\()([0-9]{3})").find(raw)?.groupValues?.getOrNull(1)?.toIntOrNull()
+    val cause = generateSequence(error as Throwable?) { it.cause }.toList()
+    val unknownHost = cause.any { it is java.net.UnknownHostException } || raw.contains("Unable to resolve host", true)
+    val timeout = cause.any { it is java.net.SocketTimeoutException } || raw.contains("timeout", true) || raw.contains("timed out", true)
+    val (reason, action) = when {
+        unknownHost -> "Телефон не может найти сервер по адресу (DNS)." to "Проверь интернет, VPN и адрес API. Попробуй открыть pemius.com в браузере."
+        timeout -> "Сервер или сеть не ответили вовремя." to "Проверь интернет/VPN и повтори позже. Если повторяется — провайдер API может быть перегружен."
+        statusCode == 401 -> "Сервер отклонил API-ключ (401)." to "Проверь API-ключ в настройках Pemius. Не отправляй его никому."
+        statusCode == 403 -> "Доступ запрещён (403): нет прав, баланса или разрешения на модель." to "Проверь доступность модели для этого API-ключа и баланс Pemius."
+        statusCode == 404 -> "Адрес API или модель не найдены (404)." to "Проверь адрес /v1/chat/completions и точное имя модели."
+        statusCode == 429 -> "Превышен лимит запросов или средств (429)." to "Проверь лимиты, баланс и квоты в аккаунте Pemius."
+        statusCode == 502 || statusCode == 503 || statusCode == 504 || statusCode == 522 || statusCode == 524 ->
+            "Шлюз API не получил корректный ответ от сервера модели ($statusCode)." to "Это обычно сбой на стороне шлюза/поставщика модели. Подожди и повтори; если повторяется, передай диагностику поддержке Pemius."
+        statusCode != null -> "Сервер вернул HTTP $statusCode." to "Проверь настройки API и передай этот отчёт поддержке, если ошибка повторяется."
+        raw.contains("JSON", true) || raw.contains("choices", true) -> "Ответ сервера пришёл в неожиданном формате." to "Возможна несовместимость формата ответа модели с этим режимом приложения."
+        else -> "Не удалось определить точную причину автоматически." to "Проверь интернет и настройки API; отправь этот отчёт разработчику."
+    }
+    val host = runCatching { java.net.URI(endpoint).host ?: "не определён" }.getOrDefault("некорректный адрес")
+    val stamp = java.text.SimpleDateFormat("dd.MM.yyyy HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())
+    return "ДИАГНОСТИКА МОЙ ИИ\\nВремя: $stamp\\nРежим: $route\\nМодель: ${model.ifBlank { "не указана" }}\\nСервер: $host\\nПричина: $reason\\nЧто сделать: $action\\nТехническая ошибка: $raw"
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -145,6 +170,7 @@ fun MoiAiApp() {
     var sendAfterVoice by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Добавь API-ключ и модель Pemius в настройках.") }
+    var diagnosticReport by remember { mutableStateOf(prefs.getString("last_diagnostic", "") ?: "") }
     var goalsInput by remember { mutableStateOf("") }
     var taskInput by remember { mutableStateOf("") }
     var goalItems = remember { mutableStateListOf<String>().apply { runCatching { val a=JSONArray(prefs.getString("goals","[]") ?: "[]"); for(i in 0 until a.length()) add(a.getString(i)) } } }
@@ -243,6 +269,8 @@ $selfAudit
                         // Keep the conversation usable when the tool-enabled agent route fails upstream.
                         // This fallback answers normally but deliberately does not claim GitHub actions ran.
                         usedAgentFallback = true
+                        diagnosticReport = makeDiagnostic(agentError, "https://pemius.com/v1/chat/completions", model, "Автономный GitHub-агент")
+                        prefs.edit().putString("last_diagnostic", diagnosticReport).apply()
                         askModel(system, question, true)
                     }
                 } else askModel(system,question,true)
@@ -266,8 +294,11 @@ $selfAudit
                     "Обычный чат ответил. Режим GitHub временно недоступен из-за ошибки Pemius; команды GitHub не выполнялись."
                 } else "Ответ получен. История сохранена."
             } catch(e:Exception) {
-                history.add(ChatLine("assistant","Не удалось получить ответ: ${e.message ?: "ошибка соединения"}")); saveHistory()
-                status="Проверь Pemius, интернет, название модели и адрес API."
+                diagnosticReport = makeDiagnostic(e, endpoint, model,
+                    if (SecureGitHubTokenStore.read(context).isNotBlank()) "Чат / GitHub-агент" else "Обычный чат")
+                prefs.edit().putString("last_diagnostic", diagnosticReport).apply()
+                history.add(ChatLine("assistant","Не удалось получить ответ. Я сохранил отчёт с вероятной причиной в Настройки → Диагностика.")); saveHistory()
+                status = "Сбой обнаружен. Причина и рекомендации сохранены в разделе Диагностика."
             } finally { busy=false }
         }
     }
@@ -695,6 +726,34 @@ $selfAudit
                                 Row(verticalAlignment = Alignment.CenterVertically) { Text("Автоматически обновлять память", Modifier.weight(1f), color = ink); Switch(autoMemory, { autoMemory = it }) }
                                 Button(onClick = { prefs.edit().putString("api_key", apiKey.trim()).putString("model", model.trim()).putString("endpoint", endpoint.trim()).putBoolean("speak", speak).putBoolean("auto_memory", autoMemory).apply(); status = "Настройки Pemius сохранены." }, modifier = Modifier.fillMaxWidth()) { Text("Сохранить настройки API") }
                                 Text("Ключ хранится в зашифрованном хранилище Android. Не вставляй его в сообщения и не публикуй.", color = muted, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        Card(colors = CardDefaults.cardColors(containerColor = panel), shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.BugReport, null, tint = accent)
+                                    Spacer(Modifier.width(9.dp))
+                                    Text("Диагностика сбоев", style = MaterialTheme.typography.titleMedium, color = ink)
+                                }
+                                Text("МОЙ ИИ автоматически сохраняет причину ошибки, технический код и понятную рекомендацию. API-ключи в отчёт не включаются.", color = muted, style = MaterialTheme.typography.bodySmall)
+                                if (diagnosticReport.isNotBlank()) {
+                                    Text(diagnosticReport, color = ink, style = MaterialTheme.typography.bodySmall)
+                                    OutlinedButton(onClick = {
+                                        clipboardManager.setText(AnnotatedString(diagnosticReport))
+                                        status = "Отчёт диагностики скопирован."
+                                    }, modifier = Modifier.fillMaxWidth()) {
+                                        Icon(Icons.Default.ContentCopy, null)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Скопировать отчёт для поддержки")
+                                    }
+                                    OutlinedButton(onClick = {
+                                        diagnosticReport = ""
+                                        prefs.edit().remove("last_diagnostic").apply()
+                                        status = "Отчёт диагностики очищен."
+                                    }, modifier = Modifier.fillMaxWidth()) { Text("Очистить отчёт") }
+                                } else {
+                                    Text("Сбоев пока не записано. При следующей ошибке отчёт появится здесь автоматически.", color = muted, style = MaterialTheme.typography.bodySmall)
+                                }
                             }
                         }
                     }
