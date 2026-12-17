@@ -423,7 +423,7 @@ $selfAudit
                                 color = if (apiKey.isNotBlank()) androidx.compose.ui.graphics.Color(0xFF173B39) else androidx.compose.ui.graphics.Color(0xFF332B20)
                             ) {
                                 Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.Circle, null, modifier = Modifier.size(7.dp), tint = if (apiKey.isNotBlank() && model.isNotBlank()) mint else androidx.compose.ui.graphics.Color(0xFFFFC078))
+                                    Icon(Icons.Default.Circle, null, modifier = Modifier.size(7.dp), tint = if (apiKey.isNotBlank()) mint else androidx.compose.ui.graphics.Color(0xFFFFC078))
                                     Spacer(Modifier.width(6.dp))
                                     Text(if (apiKey.isNotBlank()) "Pemius настроен" else "API не подключён", style = MaterialTheme.typography.labelSmall, color = ink)
                                 }
