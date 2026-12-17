@@ -6,6 +6,15 @@ plugins {
 val ciVersionCode = providers.environmentVariable("GITHUB_RUN_NUMBER")
     .orNull?.toIntOrNull() ?: 4
 
+// Release signing is optional in CI. Debug builds and tests must not require
+// a private keystore to exist in the GitHub runner.
+val signingStorePath = providers.environmentVariable("ABSOLUTE_KEYSTORE_PATH").orNull
+val signingStorePassword = providers.environmentVariable("ABSOLUTE_KEYSTORE_PASSWORD").orNull
+val signingKeyAlias = providers.environmentVariable("ABSOLUTE_KEY_ALIAS").orNull
+val signingKeyPassword = providers.environmentVariable("ABSOLUTE_KEY_PASSWORD").orNull
+val hasReleaseSigning = listOf(signingStorePath, signingStorePassword, signingKeyAlias, signingKeyPassword)
+    .all { !it.isNullOrBlank() }
+
 android {
     namespace = "ru.vasyok.app"
     compileSdk = 35
@@ -20,22 +29,21 @@ android {
     }
 
     signingConfigs {
-        create("stableRelease") {
-            val storePath = providers.environmentVariable("ABSOLUTE_KEYSTORE_PATH").orNull
-                ?: error("ABSOLUTE_KEYSTORE_PATH is required for a stable release signature")
-            storeFile = file(storePath)
-            storePassword = providers.environmentVariable("ABSOLUTE_KEYSTORE_PASSWORD").orNull
-                ?: error("ABSOLUTE_KEYSTORE_PASSWORD is required")
-            keyAlias = providers.environmentVariable("ABSOLUTE_KEY_ALIAS").orNull
-                ?: error("ABSOLUTE_KEY_ALIAS is required")
-            keyPassword = providers.environmentVariable("ABSOLUTE_KEY_PASSWORD").orNull
-                ?: error("ABSOLUTE_KEY_PASSWORD is required")
+        if (hasReleaseSigning) {
+            create("stableRelease") {
+                storeFile = file(signingStorePath!!)
+                storePassword = signingStorePassword!!
+                keyAlias = signingKeyAlias!!
+                keyPassword = signingKeyPassword!!
+            }
         }
     }
 
     buildTypes {
         getByName("release") {
-            signingConfig = signingConfigs.getByName("stableRelease")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("stableRelease")
+            }
             isMinifyEnabled = false
         }
     }
