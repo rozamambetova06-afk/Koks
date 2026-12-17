@@ -40,8 +40,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var root: LinearLayout
     private lateinit var preview: PreviewView
     private var imageCapture: ImageCapture? = null
-    private val scanHandler = Handler(Looper.getMainLooper())
-    private var liveScan = false
     private lateinit var status: TextView
     private lateinit var answer: TextView
     private lateinit var input: EditText
@@ -200,5 +198,5 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         if (requestCode == 20 && hasCamera()) startCamera() else status.text = "Для камеры нужно разрешение"
     }
     override fun onInit(statusCode: Int) { if (statusCode == TextToSpeech.SUCCESS) tts.language = Locale("ru") }
-    override fun onDestroy() { liveScan = false; scanHandler.removeCallbacks(liveFrameTask); speech?.destroy(); tts.stop(); tts.shutdown(); super.onDestroy() }
+    override fun onDestroy() { speech?.destroy(); tts.stop(); tts.shutdown(); super.onDestroy() }
 }
