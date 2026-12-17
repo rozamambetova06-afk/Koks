@@ -1,4 +1,4 @@
-name: Build Moi AI APK # app id ru.moi.ai is checked before artifact upload
+name: Build Moi AI APK
 on:
   push:
     branches: [ "moi-ai" ]
@@ -13,6 +13,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
+    # Manual dispatches from any other branch must never produce a user APK.
+    if: github.ref == 'refs/heads/moi-ai'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -29,10 +31,16 @@ jobs:
       - name: Build Moi AI
         run: gradle assembleDebug --stacktrace
       - name: Verify APK identity
+        shell: bash
         run: |
-          test -s app/build/outputs/apk/debug/app-debug.apk
-          AAPT=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n1)
-          "$AAPT" dump badging app/build/outputs/apk/debug/app-debug.apk | grep -q "package: name='ru.moi.ai'"
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n1)"
+          BADGING="$("$AAPT" dump badging "$APK")"
+          echo "$BADGING" | grep -Fq "package: name='ru.moi.ai'"
+          echo "$BADGING" | grep -Fq "application-label:'МОЙ ИИ'"
+          echo "Verified canonical app: МОЙ ИИ (ru.moi.ai)"
       - uses: actions/upload-artifact@v4
         with:
           name: MoiAI-debug-APK
