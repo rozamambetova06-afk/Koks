@@ -13,7 +13,7 @@ def main():
         epochs=100,
         imgsz=640,
         batch=8,
-        device="0",  # change to "cpu" if no CUDA GPU (will be much slower)
+        device=None,  # auto-select CUDA when available, otherwise CPU
         project=str(RUNS),
         name="carparts_yolo26n_seg",
         patience=20,
