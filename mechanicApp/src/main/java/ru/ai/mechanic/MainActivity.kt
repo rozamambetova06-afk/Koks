@@ -246,7 +246,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         answer.text = "Ты: $question\n\nAI Механик: думаю…"
         status.text = "Отправляю запрос в Pemius…"
         val payload = JSONObject().apply {
-            put("model", "gpt-6-luna")
+            put("model", "gpt-6-1-sol")
             put("max_tokens", 700)
             put("messages", JSONArray()
                 .put(JSONObject().put("role", "system").put("content",
