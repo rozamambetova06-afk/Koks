@@ -325,7 +325,7 @@ $journal
                         Text("Баланс записей: ${"%.2f".format(Locale("ru","RU"),balance)} ₽",style=MaterialTheme.typography.titleMedium)
                         financeItems.forEachIndexed { i,item -> Row(verticalAlignment=Alignment.CenterVertically) { Text(item,Modifier.weight(1f)); IconButton(onClick={financeItems.removeAt(i);saveList("finance_items",financeItems)}) { Icon(Icons.Default.Delete,"Удалить запись") } } }
                         OutlinedTextField(financeNote,{financeNote=it},Modifier.fillMaxWidth().height(100.dp),label={Text("Финансовые цели и пояснения")})
-                        Button(onClick={savePersonalData}) { Text("Сохранить финансовый контекст") }
+                        Button(onClick={savePersonalData()}) { Text("Сохранить финансовый контекст") }
                     }
                     4 -> Column(Modifier.verticalScroll(rememberScrollState())) {
                         Text("Ежедневная сверка",style=MaterialTheme.typography.titleLarge)
