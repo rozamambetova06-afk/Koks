@@ -11,11 +11,11 @@ import java.util.UUID
 
 object PemiusClient {
     private const val ENDPOINT = "https://pemius.com/v1/chat/completions"
-    const val DEFAULT_MODEL = "gpt-6-1-sol"
+    const val DEFAULT_MODEL = "claude-sonnet-5-5"
     private val retryDelaysMs = longArrayOf(1500L, 4000L, 9000L)
 
 
-    fun validateKey(apiKey: String): String {
+    fun validateKey(apiKey: String, model: String = DEFAULT_MODEL): String {
         val connection = (URL("https://pemius.com/v1/models").openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 15000
@@ -31,10 +31,10 @@ object PemiusClient {
             val models = JSONObject(response).optJSONArray("data")
                 ?: throw IllegalStateException("Pemius ответил, но каталог моделей не распознан.")
             val hasDefault = (0 until models.length()).any {
-                models.optJSONObject(it)?.optString("id") == DEFAULT_MODEL
+                models.optJSONObject(it)?.optString("id") == model
             }
-            if (!hasDefault) "Ключ действителен. Каталог Pemius доступен, но модель $DEFAULT_MODEL не найдена."
-            else "Ключ действителен. Pemius доступен, GPT 6.1 Sol найдена в каталоге."
+            if (!hasDefault) "Ключ действителен. Каталог Pemius доступен, но модель $model не найдена. Проверь точный ID модели."
+            else "Ключ действителен. Pemius доступен, модель $model найдена в каталоге."
         } finally {
             connection.disconnect()
         }
