@@ -32,24 +32,25 @@ jobs:
 
       - name: Prepare persistent signing key
         env:
-          KEYSTORE_B64: ${{ secrets.ABSOLUTE_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.ABSOLUTE_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ABSOLUTE_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ABSOLUTE_KEY_PASSWORD }}
+          ABSOLUTE_SIGNING_KEY: ${{ secrets.ABSOLUTE_SIGNING_KEY }}
         run: |
           set -euo pipefail
-          for name in KEYSTORE_B64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
-            if [ -z "${!name}" ]; then
-              echo "::error::Persistent signing is not configured. Add the four ABSOLUTE_* repository secrets before building."
-              exit 1
-            fi
-          done
-          echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/absolute-release.jks"
+          if [ -z "$ABSOLUTE_SIGNING_KEY" ]; then
+            echo "::error::Add the ABSOLUTE_SIGNING_KEY repository secret."
+            exit 1
+          fi
+          printf '%s' "$ABSOLUTE_SIGNING_KEY" | base64 --decode > "$RUNNER_TEMP/signing.json"
+          python3 - "$RUNNER_TEMP/signing.json" "$RUNNER_TEMP/absolute-release.jks" <<'PY'
+          import json,sys,base64
+          data=json.load(open(sys.argv[1]))
+          open(sys.argv[2],"wb").write(base64.b64decode(data["keystoreBase64"]))
+          with open(sys.argv[1]+".env","w") as f:
+              for k,v in [("ABSOLUTE_KEYSTORE_PASSWORD",data["storePassword"]),("ABSOLUTE_KEY_ALIAS",data["keyAlias"]),("ABSOLUTE_KEY_PASSWORD",data["keyPassword"])]:
+                  f.write(f"{k}={v}\n")
+          PY
           test -s "$RUNNER_TEMP/absolute-release.jks"
           echo "ABSOLUTE_KEYSTORE_PATH=$RUNNER_TEMP/absolute-release.jks" >> "$GITHUB_ENV"
-          echo "ABSOLUTE_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
-          echo "ABSOLUTE_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
-          echo "ABSOLUTE_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
+          cat "$RUNNER_TEMP/signing.json.env" >> "$GITHUB_ENV"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
