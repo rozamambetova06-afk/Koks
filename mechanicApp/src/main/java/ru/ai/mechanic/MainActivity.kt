@@ -5,8 +5,6 @@ import androidx.appcompat.app.AppCompatActivity
 import android.app.AlertDialog
 import android.content.pm.PackageManager
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
@@ -89,7 +87,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         actions.addView(makeButton("Спросить") { ask(input.text.toString()) }, LinearLayout.LayoutParams(0, -2, 1f))
         actions.addView(makeButton("🎙 Голос") { listen() }, LinearLayout.LayoutParams(0, -2, 1f))
-        actions.addView(makeButton("▶ Живой ИИ") { toggleLiveScan() }, LinearLayout.LayoutParams(0, -2, 1f))
+        actions.addView(makeButton("▶ Распознавание") { toggleLiveScan() }, LinearLayout.LayoutParams(0, -2, 1f))
         actions.addView(makeButton("API-ключи") { keyDialog() }, LinearLayout.LayoutParams(0, -2, 1f))
         root.addView(actions)
         setContentView(root)
