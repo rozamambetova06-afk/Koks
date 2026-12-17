@@ -59,6 +59,15 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+class ReminderBootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        if (intent?.action == Intent.ACTION_BOOT_COMPLETED) {
+            val prefs = context.getSharedPreferences("moi_reminder", Context.MODE_PRIVATE)
+            if (prefs.getBoolean("enabled", false)) DailyReminderReceiver.scheduleNext(context, prefs.getString("time", "21:00") ?: "21:00")
+        }
+    }
+}
+
 class DailyReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val prefs = context.getSharedPreferences("moi_reminder", Context.MODE_PRIVATE)
