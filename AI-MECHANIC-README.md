@@ -6,7 +6,7 @@
 - Камера CameraX: предпросмотр с задней камеры и поток кадров.
 - Переключаемое сканирование: кадр с камеры примерно раз в 3,5 секунды отправляется в vision-модель Pemius GPT-6 Luna.
 - Модель возвращает предполагаемые названия видимых деталей, confidence и нормализованные координаты рамок; приложение рисует подписи поверх изображения.
-- Чат с Pemius API: `POST https://pemius.com/v1/chat/completions`, модель `gpt-6-luna`.
+- Чат с Pemius API: `POST https://pemius.com/v1/chat/completions`, чат-модель `gpt-6-1-sol`; для анализа кадров используется vision-модель `gpt-6-luna`.
 - Голосовой ввод на русском через Android SpeechRecognizer.
 - Озвучивание ответов системным Android TextToSpeech; есть переключатель озвучки.
 - API-ключ вводится пользователем и хранится в EncryptedSharedPreferences.
