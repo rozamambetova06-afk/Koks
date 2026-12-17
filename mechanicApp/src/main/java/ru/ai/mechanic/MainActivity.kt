@@ -12,12 +12,6 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.content.Intent
 import android.graphics.Color
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.RectF
-import android.graphics.BitmapFactory
-import android.util.Base64
 import android.widget.FrameLayout
 import android.view.Gravity
 import android.view.View
@@ -45,12 +39,9 @@ import java.util.concurrent.TimeUnit
 class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var root: LinearLayout
     private lateinit var preview: PreviewView
-    private lateinit var detectionOverlay: DetectionOverlay
     private var imageCapture: ImageCapture? = null
     private val scanHandler = Handler(Looper.getMainLooper())
     private var liveScan = false
-    private var frameBusy = false
-    private var lastSpokenSignature = ""
     private lateinit var status: TextView
     private lateinit var answer: TextView
     private lateinit var input: EditText
@@ -82,12 +73,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         root.addView(profile)
         val cameraFrame = FrameLayout(this)
         preview = PreviewView(this).apply { implementationMode = PreviewView.ImplementationMode.COMPATIBLE }
-        detectionOverlay = DetectionOverlay(this)
         cameraFrame.addView(preview, FrameLayout.LayoutParams(-1, -1))
-        cameraFrame.addView(detectionOverlay, FrameLayout.LayoutParams(-1, -1))
         root.addView(cameraFrame, LinearLayout.LayoutParams(-1, 0, 1.1f))
         status = TextView(this).apply {
-            text = "КАМЕРА ГОТОВА • распознавание деталей требует отдельной модели зрения"
+            text = "КАМЕРА ГОТОВА • локальная модель автомобильных деталей ещё обучается"
             textSize = 12f; setTextColor(Color.rgb(255, 205, 90)); setPadding(4,8,4,8)
         }
         root.addView(status)
@@ -114,138 +103,28 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun keyDialog() {
         val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 8, 24, 0) }
-        val pemius = EditText(this).apply { hint = "Pemius API key"; inputType = 129; setText(prefs.getString("api_key", "")) }
-        val vision = EditText(this).apply { hint = "Google Gemini API key (для камеры)"; inputType = 129; setText(prefs.getString("vision_key", "")) }
-        panel.addView(pemius); panel.addView(vision)
-        AlertDialog.Builder(this).setTitle("Ключи ИИ")
-            .setMessage("Pemius — разговор и ремонтные инструкции. Gemini — анализ фото деталей. Оба ключа хранятся зашифрованно на телефоне.")
+        val pemius = EditText(this).apply {
+            hint = "Pemius API key"
+            inputType = 129
+            setText(prefs.getString("api_key", ""))
+        }
+        panel.addView(pemius)
+        AlertDialog.Builder(this).setTitle("Pemius API")
+            .setMessage("Нужен только ключ Pemius. Он хранится в зашифрованном хранилище телефона. Для распознавания деталей внешний API не используется: модель должна работать локально.")
             .setView(panel).setPositiveButton("Сохранить") { _, _ ->
-                prefs.edit().putString("api_key", pemius.text.toString().trim())
-                    .putString("vision_key", vision.text.toString().trim()).apply()
-                status.text = "Ключи сохранены на устройстве"
+                prefs.edit().putString("api_key", pemius.text.toString().trim()).apply()
+                status.text = "Ключ Pemius сохранён на устройстве"
             }.setNegativeButton("Отмена", null).show()
     }
 
     private fun toggleLiveScan() {
-        if (liveScan) {
-            liveScan = false
-            scanHandler.removeCallbacks(liveFrameTask)
-            status.text = "Живое распознавание остановлено"
-            return
-        }
-        if (prefs.getString("vision_key", "").isNullOrBlank()) {
-            keyDialog()
-            status.text = "Добавь Gemini API key, чтобы включить анализ видеопотока"
-            return
-        }
-        liveScan = true
-        lastSpokenSignature = ""
-        status.text = "Живой ИИ включён • анализ кадров примерно раз в 3 секунды"
-        scanHandler.post(liveFrameTask)
+        AlertDialog.Builder(this)
+            .setTitle("Автораспознавание деталей")
+            .setMessage("В этой сборке ещё нет обученной модели автомобильных деталей. Я убрал Gemini и не буду показывать выдуманные подписи. Следующий этап — обучить модель на размеченных фотографиях КАМАЗа и Приоры и встроить её в приложение.")
+            .setPositiveButton("Понятно", null)
+            .show()
     }
 
-    private val liveFrameTask = object : Runnable {
-        override fun run() {
-            if (!liveScan || frameBusy) return
-            captureFrameForVision(true)
-        }
-    }
-
-    private fun analyzeCamera() = captureFrameForVision(false)
-
-    private fun captureFrameForVision(isLive: Boolean) {
-        val key = prefs.getString("vision_key", "").orEmpty()
-        if (key.isBlank()) { if (isLive) toggleLiveScan() else keyDialog(); return }
-        val capture = imageCapture
-        if (capture == null) { status.text = "Камера ещё запускается"; scheduleNextFrame(); return }
-        frameBusy = true
-        if (!isLive) status.text = "Снимаю кадр для распознавания…"
-        val file = File(cacheDir, "mechanic-camera.jpg")
-        val options = ImageCapture.OutputFileOptions.Builder(file).build()
-        capture.takePicture(options, ContextCompat.getMainExecutor(this), object : ImageCapture.OnImageSavedCallback {
-            override fun onError(exception: ImageCaptureException) {
-                frameBusy = false
-                status.text = "Не удалось получить кадр: ${exception.message}"
-                scheduleNextFrame()
-            }
-            override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                try {
-                    val bitmap = BitmapFactory.decodeFile(file.absolutePath) ?: throw IOException("Не удалось прочитать кадр")
-                    val scaled = if (bitmap.width > 1280) Bitmap.createScaledBitmap(bitmap, 1280, (bitmap.height * 1280f / bitmap.width).toInt(), true) else bitmap
-                    val bytes = java.io.ByteArrayOutputStream().use { out -> scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 78, out); out.toByteArray() }
-                    if (scaled !== bitmap) scaled.recycle()
-                    bitmap.recycle()
-                    sendImageToVision(Base64.encodeToString(bytes, Base64.NO_WRAP), key)
-                } catch (e: Exception) {
-                    frameBusy = false
-                    status.text = "Ошибка подготовки кадра: ${e.message}"
-                    scheduleNextFrame()
-                }
-            }
-        })
-    }
-
-    private fun scheduleNextFrame() {
-        if (liveScan && !isFinishing) scanHandler.postDelayed(liveFrameTask, 3000)
-    }
-
-    private fun sendImageToVision(encoded: String, key: String) {
-        status.text = "ИИ анализирует текущий кадр…"
-        val vehicle = profile.selectedItem.toString()
-        val prompt = """Ты — помощник по диагностике автомобилей и грузовиков. На кадре транспорт: $vehicle.
-Определи только отчётливо видимые детали. Верни строго JSON без markdown:
-{"voice_summary":"Короткое естественное объяснение вслух на русском, до 20 слов","parts":[{"name":"название детали","description":"что это и для чего","box_2d":[ymin,xmin,ymax,xmax],"confidence":0.0}]}
-Координаты box_2d — целые числа от 0 до 1000 относительно всего изображения: сверху, слева, снизу, справа.
-Не угадывай скрытые детали. Если нет уверенности, верни {"voice_summary":"Не могу уверенно определить детали","parts":[]}. Не диагностируй поломку только по внешнему виду."""
-        val part = JSONObject().put("inline_data", JSONObject().put("mime_type","image/jpeg").put("data",encoded))
-        val textPart = JSONObject().put("text",prompt)
-        val payload = JSONObject().put("contents", org.json.JSONArray().put(JSONObject().put("parts",org.json.JSONArray().put(part).put(textPart))))
-            .put("generationConfig", JSONObject().put("temperature",0.1).put("responseMimeType","application/json"))
-        val request = Request.Builder().url("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${java.net.URLEncoder.encode(key, "UTF-8")}")
-            .post(payload.toString().toRequestBody("application/json".toMediaType())).build()
-        Thread {
-            try {
-                http.newCall(request).execute().use { response ->
-                    val raw = response.body?.string().orEmpty()
-                    if (!response.isSuccessful) throw IOException("Gemini HTTP ${response.code}: $raw")
-                    val result = JSONObject(raw).getJSONArray("candidates").getJSONObject(0)
-                        .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text")
-                    val clean = result.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
-                    val visionJson = JSONObject(clean)
-                    val parts = visionJson.optJSONArray("parts") ?: org.json.JSONArray()
-                    val boxes = ArrayList<DetectionOverlay.DetectedPart>()
-                    val descriptions = StringBuilder()
-                    val spokenSummary = visionJson.optString("voice_summary", "")
-                    for (i in 0 until parts.length()) {
-                        val item = parts.getJSONObject(i)
-                        val box = item.optJSONArray("box_2d") ?: continue
-                        if (box.length() < 4) continue
-                        val coords = FloatArray(4) { n -> box.optDouble(n, 0.0).toFloat().coerceIn(0f,1000f) }
-                        val name = item.optString("name","Деталь")
-                        val confidence = item.optDouble("confidence",0.0).toFloat()
-                        if (confidence >= 0.35f) boxes.add(DetectionOverlay.DetectedPart(name, coords, confidence))
-                        descriptions.append("• ").append(name).append(" — ").append(item.optString("description"))
-                            .append(" (уверенность ").append((confidence*100).toInt()).append("%)\n")
-                    }
-                    runOnUiThread {
-                        detectionOverlay.setParts(boxes)
-                        answer.text = if (descriptions.isEmpty()) "Пока не удалось уверенно определить детали. Наведи камеру ближе и обеспечь хорошее освещение." else "Детали в текущем кадре:\n\n$descriptions\nПодписи обновляются по мере движения камеры. ИИ может ошибаться."
-                        status.text = if (liveScan) "Живой анализ • найдено деталей: ${boxes.size}" else "Анализ кадра завершён • ${boxes.size} деталей"
-                        val signature = boxes.map { it.name }.distinct().sorted().joinToString("|")
-                        if (liveScan && signature.isNotBlank() && signature != lastSpokenSignature) {
-                            lastSpokenSignature = signature
-                            val narration = spokenSummary.ifBlank { "В кадре: " + boxes.joinToString(", ") { it.name } }
-                            tts.speak(narration, TextToSpeech.QUEUE_FLUSH, null, "live-mechanic-narration")
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                runOnUiThread { status.text = "Ошибка распознавания"; answer.text = "Gemini не смог проанализировать кадр: ${e.message}" }
-            } finally {
-                runOnUiThread { frameBusy = false; scheduleNextFrame() }
-            }
-        }.start()
-    }
     private fun ask(question: String) {
         if (question.isBlank()) return
         val key = prefs.getString("api_key", "").orEmpty()
@@ -320,28 +199,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         super.onRequestPermissionsResult(requestCode, permissions, results)
         if (requestCode == 20 && hasCamera()) startCamera() else status.text = "Для камеры нужно разрешение"
     }
-    private class DetectionOverlay(context: android.content.Context) : View(context) {
-        data class DetectedPart(val name: String, val box: FloatArray, val confidence: Float)
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private var items: List<DetectedPart> = emptyList()
-        fun setParts(parts: List<DetectedPart>) { items = parts; invalidate() }
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            for (item in items) {
-                val b = item.box
-                val rect = RectF(b[1] / 1000f * width, b[0] / 1000f * height, b[3] / 1000f * width, b[2] / 1000f * height)
-                paint.style = Paint.Style.STROKE; paint.strokeWidth = 4f; paint.color = Color.YELLOW
-                canvas.drawRect(rect, paint)
-                paint.style = Paint.Style.FILL; paint.color = Color.argb(210, 0, 0, 0)
-                val labelWidth = paint.measureText(item.name) + 20f
-                val top = (rect.top - 42f).coerceAtLeast(0f)
-                canvas.drawRect(rect.left, top, (rect.left + labelWidth).coerceAtMost(width.toFloat()), top + 38f, paint)
-                paint.color = Color.WHITE; paint.textSize = 27f
-                canvas.drawText(item.name, rect.left + 10f, top + 28f, paint)
-            }
-        }
-    }
-
     override fun onInit(statusCode: Int) { if (statusCode == TextToSpeech.SUCCESS) tts.language = Locale("ru") }
     override fun onDestroy() { liveScan = false; scanHandler.removeCallbacks(liveFrameTask); speech?.destroy(); tts.stop(); tts.shutdown(); super.onDestroy() }
 }
