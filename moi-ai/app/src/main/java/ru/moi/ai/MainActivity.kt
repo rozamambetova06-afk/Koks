@@ -24,6 +24,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.core.app.NotificationCompat
@@ -111,6 +113,7 @@ class DailyReminderReceiver : BroadcastReceiver() {
 @Composable
 fun MoiAiApp() {
     val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
     val prefs = remember {
         val key = MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
         EncryptedSharedPreferences.create(context, "moi_ai_secure", key,
@@ -457,6 +460,22 @@ $selfAudit
                                             )
                                             Spacer(Modifier.height(5.dp))
                                             Text(line.text, style = MaterialTheme.typography.bodyMedium, color = ink)
+                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                                IconButton(
+                                                    onClick = {
+                                                        clipboardManager.setText(AnnotatedString(line.text))
+                                                        status = "Сообщение скопировано."
+                                                    },
+                                                    modifier = Modifier.size(36.dp)
+                                                ) {
+                                                    Icon(
+                                                        Icons.Default.ContentCopy,
+                                                        contentDescription = "Копировать сообщение",
+                                                        tint = muted,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                     if (isUser) Spacer(Modifier.width(4.dp))
