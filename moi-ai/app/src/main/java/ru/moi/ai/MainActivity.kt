@@ -343,7 +343,7 @@ $journal
                         Text("Память и развитие помощника",style=MaterialTheme.typography.titleLarge)
                         Text("Память хранится локально на телефоне. Ты можешь просматривать, редактировать и удалять её.")
                         OutlinedTextField(memoryDraft,{memoryDraft=it},Modifier.fillMaxWidth().height(180.dp),label={Text("Долговременная память")})
-                        Button(onClick=savePersonalData,modifier=Modifier.fillMaxWidth()) { Text("Сохранить память") }
+                        Button(onClick={savePersonalData()},modifier=Modifier.fillMaxWidth()) { Text("Сохранить память") }
                         OutlinedButton(onClick={memoryDraft="";memory="";prefs.edit().remove("memory").apply();status="Локальная память очищена."},modifier=Modifier.fillMaxWidth()) { Text("Очистить память") }
                         Spacer(Modifier.height(14.dp))
                         Text("Анализ личного прогресса",style=MaterialTheme.typography.titleMedium)
