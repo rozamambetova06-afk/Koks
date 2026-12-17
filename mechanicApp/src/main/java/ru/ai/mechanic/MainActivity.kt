@@ -10,10 +10,18 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.BitmapFactory
+import android.util.Base64
+import android.widget.FrameLayout
 import android.view.Gravity
 import android.view.View
 import android.widget.*
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
@@ -26,6 +34,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.IOException
+import java.io.File
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -33,6 +42,8 @@ import java.util.concurrent.TimeUnit
 class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var root: LinearLayout
     private lateinit var preview: PreviewView
+    private lateinit var detectionOverlay: DetectionOverlay
+    private var imageCapture: ImageCapture? = null
     private lateinit var status: TextView
     private lateinit var answer: TextView
     private lateinit var input: EditText
@@ -62,8 +73,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("КАМАЗ", "Лада Приора хэтчбек 2009"))
         }
         root.addView(profile)
+        val cameraFrame = FrameLayout(this)
         preview = PreviewView(this).apply { implementationMode = PreviewView.ImplementationMode.COMPATIBLE }
-        root.addView(preview, LinearLayout.LayoutParams(-1, 0, 1.1f))
+        detectionOverlay = DetectionOverlay(this)
+        cameraFrame.addView(preview, FrameLayout.LayoutParams(-1, -1))
+        cameraFrame.addView(detectionOverlay, FrameLayout.LayoutParams(-1, -1))
+        root.addView(cameraFrame, LinearLayout.LayoutParams(-1, 0, 1.1f))
         status = TextView(this).apply {
             text = "КАМЕРА ГОТОВА • распознавание деталей требует отдельной модели зрения"
             textSize = 12f; setTextColor(Color.rgb(255, 205, 90)); setPadding(4,8,4,8)
@@ -80,7 +95,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         actions.addView(makeButton("Спросить") { ask(input.text.toString()) }, LinearLayout.LayoutParams(0, -2, 1f))
         actions.addView(makeButton("🎙 Голос") { listen() }, LinearLayout.LayoutParams(0, -2, 1f))
-        actions.addView(makeButton("API-ключ") { keyDialog() }, LinearLayout.LayoutParams(0, -2, 1f))
+        actions.addView(makeButton("🔎 Детали") { analyzeCamera() }, LinearLayout.LayoutParams(0, -2, 1f))
+        actions.addView(makeButton("API-ключи") { keyDialog() }, LinearLayout.LayoutParams(0, -2, 1f))
         root.addView(actions)
         setContentView(root)
     }
@@ -90,12 +106,90 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun keyDialog() {
-        val field = EditText(this).apply { hint = "sk-pemius-…"; inputType = 129; setText(prefs.getString("api_key", "")) }
-        AlertDialog.Builder(this).setTitle("Ключ Pemius API").setMessage("Ключ хранится на устройстве в зашифрованном виде. Не отправляй его в чат.")
-            .setView(field).setPositiveButton("Сохранить") { _, _ ->
-                prefs.edit().putString("api_key", field.text.toString().trim()).apply()
-                status.text = if (field.text.isNullOrBlank()) "Ключ не задан" else "Ключ сохранён • готов к текстовым запросам"
+        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 8, 24, 0) }
+        val pemius = EditText(this).apply { hint = "Pemius API key"; inputType = 129; setText(prefs.getString("api_key", "")) }
+        val vision = EditText(this).apply { hint = "Google Gemini API key (для камеры)"; inputType = 129; setText(prefs.getString("vision_key", "")) }
+        panel.addView(pemius); panel.addView(vision)
+        AlertDialog.Builder(this).setTitle("Ключи ИИ")
+            .setMessage("Pemius — разговор и ремонтные инструкции. Gemini — анализ фото деталей. Оба ключа хранятся зашифрованно на телефоне.")
+            .setView(panel).setPositiveButton("Сохранить") { _, _ ->
+                prefs.edit().putString("api_key", pemius.text.toString().trim())
+                    .putString("vision_key", vision.text.toString().trim()).apply()
+                status.text = "Ключи сохранены на устройстве"
             }.setNegativeButton("Отмена", null).show()
+    }
+
+    private fun analyzeCamera() {
+        val key = prefs.getString("vision_key", "").orEmpty()
+        if (key.isBlank()) { keyDialog(); status.text = "Для распознавания нужен отдельный Gemini API key"; return }
+        val capture = imageCapture
+        if (capture == null) { status.text = "Камера ещё запускается"; return }
+        status.text = "Снимаю кадр для распознавания…"
+        val file = File(cacheDir, "mechanic-camera.jpg")
+        val options = ImageCapture.OutputFileOptions.Builder(file).build()
+        capture.takePicture(options, ContextCompat.getMainExecutor(this), object : ImageCapture.OnImageSavedCallback {
+            override fun onError(exception: ImageCaptureException) {
+                status.text = "Не удалось сделать снимок: ${exception.message}"
+            }
+            override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                try {
+                    val bitmap = BitmapFactory.decodeFile(file.absolutePath) ?: throw IOException("Не удалось прочитать снимок")
+                    val scaled = if (bitmap.width > 1280) Bitmap.createScaledBitmap(bitmap, 1280, (bitmap.height * 1280f / bitmap.width).toInt(), true) else bitmap
+                    val bytes = java.io.ByteArrayOutputStream().use { out -> scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, out); out.toByteArray() }
+                    if (scaled !== bitmap) scaled.recycle()
+                    bitmap.recycle()
+                    sendImageToVision(Base64.encodeToString(bytes, Base64.NO_WRAP), key)
+                } catch (e: Exception) { status.text = "Ошибка подготовки фото: ${e.message}" }
+            }
+        })
+    }
+
+    private fun sendImageToVision(encoded: String, key: String) {
+        status.text = "ИИ рассматривает изображение…"
+        val vehicle = profile.selectedItem.toString()
+        val prompt = """Ты — помощник по диагностике автомобилей и грузовиков. На фото транспорт: $vehicle.
+Определи только детали, которые действительно различимы. Верни строго JSON без markdown:
+{"parts":[{"name":"название детали","description":"что это и для чего","box_2d":[ymin,xmin,ymax,xmax],"confidence":0.0}]}
+Координаты box_2d — целые числа от 0 до 1000 относительно всего изображения: сверху, слева, снизу, справа.
+Не угадывай скрытые детали. Если ничего нельзя уверенно определить, верни {"parts":[]}.
+Не делай вывод о неисправности только по внешнему виду."""
+        val part = JSONObject().put("inline_data", JSONObject().put("mime_type","image/jpeg").put("data",encoded))
+        val textPart = JSONObject().put("text",prompt)
+        val payload = JSONObject().put("contents", org.json.JSONArray().put(JSONObject().put("parts",org.json.JSONArray().put(part).put(textPart))))
+            .put("generationConfig", JSONObject().put("temperature",0.1).put("responseMimeType","application/json"))
+        val request = Request.Builder().url("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${java.net.URLEncoder.encode(key, "UTF-8")}")
+            .post(payload.toString().toRequestBody("application/json".toMediaType())).build()
+        Thread {
+            try {
+                http.newCall(request).execute().use { response ->
+                    val raw = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) throw IOException("Gemini HTTP ${response.code}: $raw")
+                    val result = JSONObject(raw).getJSONArray("candidates").getJSONObject(0)
+                        .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text")
+                    val clean = result.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+                    val parts = JSONObject(clean).optJSONArray("parts") ?: org.json.JSONArray()
+                    val boxes = ArrayList<DetectionOverlay.DetectedPart>()
+                    val descriptions = StringBuilder()
+                    for (i in 0 until parts.length()) {
+                        val item = parts.getJSONObject(i)
+                        val box = item.optJSONArray("box_2d") ?: continue
+                        if (box.length() < 4) continue
+                        val coords = FloatArray(4) { n -> box.optDouble(n, 0.0).toFloat().coerceIn(0f,1000f) }
+                        val name = item.optString("name","Деталь")
+                        boxes.add(DetectionOverlay.DetectedPart(name, coords))
+                        descriptions.append("• ").append(name).append(" — ").append(item.optString("description"))
+                            .append(" (уверенность ").append((item.optDouble("confidence",0.0)*100).toInt()).append("%)\n")
+                    }
+                    runOnUiThread {
+                        detectionOverlay.setParts(boxes)
+                        answer.text = if (descriptions.isEmpty()) "Не удалось уверенно распознать детали. Поднеси камеру ближе, улучши освещение и повтори снимок." else "Найденные детали на фото:\n\n$descriptions\nПроверь подписи визуально: ИИ может ошибаться."
+                        status.text = "Анализ завершён • найдено деталей: ${boxes.size}"
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread { status.text = "Ошибка распознавания"; answer.text = "Gemini не смог проанализировать снимок: ${e.message}" }
+            }
+        }.start()
     }
 
     private fun ask(question: String) {
@@ -162,7 +256,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         future.addListener({
             val provider = future.get()
             val previewUseCase = Preview.Builder().build().also { it.setSurfaceProvider(preview.surfaceProvider) }
-            try { provider.unbindAll(); provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, previewUseCase) }
+            imageCapture = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build()
+            try { provider.unbindAll(); provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, previewUseCase, imageCapture) }
             catch (e: Exception) { status.text = "Не удалось запустить камеру: ${e.message}" }
         }, ContextCompat.getMainExecutor(this))
     }
@@ -171,6 +266,28 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         super.onRequestPermissionsResult(requestCode, permissions, results)
         if (requestCode == 20 && hasCamera()) startCamera() else status.text = "Для камеры нужно разрешение"
     }
+    private class DetectionOverlay(context: android.content.Context) : View(context) {
+        data class DetectedPart(val name: String, val box: FloatArray)
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private var items: List<DetectedPart> = emptyList()
+        fun setParts(parts: List<DetectedPart>) { items = parts; invalidate() }
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            for (item in items) {
+                val b = item.box
+                val rect = RectF(b[1] / 1000f * width, b[0] / 1000f * height, b[3] / 1000f * width, b[2] / 1000f * height)
+                paint.style = Paint.Style.STROKE; paint.strokeWidth = 4f; paint.color = Color.YELLOW
+                canvas.drawRect(rect, paint)
+                paint.style = Paint.Style.FILL; paint.color = Color.argb(210, 0, 0, 0)
+                val labelWidth = paint.measureText(item.name) + 20f
+                val top = (rect.top - 42f).coerceAtLeast(0f)
+                canvas.drawRect(rect.left, top, (rect.left + labelWidth).coerceAtMost(width.toFloat()), top + 38f, paint)
+                paint.color = Color.WHITE; paint.textSize = 27f
+                canvas.drawText(item.name, rect.left + 10f, top + 28f, paint)
+            }
+        }
+    }
+
     override fun onInit(statusCode: Int) { if (statusCode == TextToSpeech.SUCCESS) tts.language = Locale("ru") }
     override fun onDestroy() { speech?.destroy(); tts.stop(); tts.shutdown(); super.onDestroy() }
 }
