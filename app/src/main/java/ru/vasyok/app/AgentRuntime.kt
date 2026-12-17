@@ -341,8 +341,19 @@ object AgentRuntime {
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val response = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             if (code !in 200..299) {
-                val detail = try { JSONObject(response).optString("error", response) } catch (_: Exception) { response }
-                throw IllegalStateException("Pemius API ($code): ${detail.take(350)}")
+                val payload = try { JSONObject(response) } catch (_: Exception) { null }
+                val error = payload?.optJSONObject("error") ?: payload
+                val providerCode = error?.optString("code").orEmpty()
+                val providerMessage = error?.optString("message").orEmpty()
+                val requestId = error?.optString("request_id").orEmpty()
+                val detail = when {
+                    code == 503 || providerCode == "service_unavailable" ->
+                        "Сервис Pemius временно не может подключить выбранную модель. Повтори попытку позже. Это не означает, что API-ключ неверный."
+                    code == 429 -> "Превышен временный лимит запросов Pemius. Повтори попытку позже."
+                    else -> providerMessage.ifBlank { response }.take(350)
+                }
+                val requestSuffix = if (requestId.isNotBlank()) " • Request ID: $requestId" else ""
+                throw IllegalStateException("Pemius API ($code): $detail$requestSuffix")
             }
             JSONObject(response)
         } finally { connection.disconnect() }
