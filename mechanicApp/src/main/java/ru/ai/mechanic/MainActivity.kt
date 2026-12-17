@@ -5,6 +5,8 @@ import androidx.appcompat.app.AppCompatActivity
 import android.app.AlertDialog
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
@@ -44,6 +46,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var preview: PreviewView
     private lateinit var detectionOverlay: DetectionOverlay
     private var imageCapture: ImageCapture? = null
+    private val scanHandler = Handler(Looper.getMainLooper())
+    private var liveScan = false
+    private var frameBusy = false
+    private var lastSpokenSignature = ""
     private lateinit var status: TextView
     private lateinit var answer: TextView
     private lateinit var input: EditText
@@ -95,7 +101,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         actions.addView(makeButton("Спросить") { ask(input.text.toString()) }, LinearLayout.LayoutParams(0, -2, 1f))
         actions.addView(makeButton("🎙 Голос") { listen() }, LinearLayout.LayoutParams(0, -2, 1f))
-        actions.addView(makeButton("🔎 Детали") { analyzeCamera() }, LinearLayout.LayoutParams(0, -2, 1f))
+        actions.addView(makeButton("▶ Живой ИИ") { toggleLiveScan() }, LinearLayout.LayoutParams(0, -2, 1f))
         actions.addView(makeButton("API-ключи") { keyDialog() }, LinearLayout.LayoutParams(0, -2, 1f))
         root.addView(actions)
         setContentView(root)
@@ -119,40 +125,77 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }.setNegativeButton("Отмена", null).show()
     }
 
-    private fun analyzeCamera() {
+    private fun toggleLiveScan() {
+        if (liveScan) {
+            liveScan = false
+            scanHandler.removeCallbacks(liveFrameTask)
+            status.text = "Живое распознавание остановлено"
+            return
+        }
+        if (prefs.getString("vision_key", "").isNullOrBlank()) {
+            keyDialog()
+            status.text = "Добавь Gemini API key, чтобы включить анализ видеопотока"
+            return
+        }
+        liveScan = true
+        lastSpokenSignature = ""
+        status.text = "Живой ИИ включён • анализ кадров примерно раз в 3 секунды"
+        scanHandler.post(liveFrameTask)
+    }
+
+    private val liveFrameTask = object : Runnable {
+        override fun run() {
+            if (!liveScan || frameBusy) return
+            captureFrameForVision(true)
+        }
+    }
+
+    private fun analyzeCamera() = captureFrameForVision(false)
+
+    private fun captureFrameForVision(isLive: Boolean) {
         val key = prefs.getString("vision_key", "").orEmpty()
-        if (key.isBlank()) { keyDialog(); status.text = "Для распознавания нужен отдельный Gemini API key"; return }
+        if (key.isBlank()) { if (isLive) toggleLiveScan() else keyDialog(); return }
         val capture = imageCapture
-        if (capture == null) { status.text = "Камера ещё запускается"; return }
-        status.text = "Снимаю кадр для распознавания…"
+        if (capture == null) { status.text = "Камера ещё запускается"; scheduleNextFrame(); return }
+        frameBusy = true
+        if (!isLive) status.text = "Снимаю кадр для распознавания…"
         val file = File(cacheDir, "mechanic-camera.jpg")
         val options = ImageCapture.OutputFileOptions.Builder(file).build()
         capture.takePicture(options, ContextCompat.getMainExecutor(this), object : ImageCapture.OnImageSavedCallback {
             override fun onError(exception: ImageCaptureException) {
-                status.text = "Не удалось сделать снимок: ${exception.message}"
+                frameBusy = false
+                status.text = "Не удалось получить кадр: ${exception.message}"
+                scheduleNextFrame()
             }
             override fun onImageSaved(output: ImageCapture.OutputFileResults) {
                 try {
-                    val bitmap = BitmapFactory.decodeFile(file.absolutePath) ?: throw IOException("Не удалось прочитать снимок")
+                    val bitmap = BitmapFactory.decodeFile(file.absolutePath) ?: throw IOException("Не удалось прочитать кадр")
                     val scaled = if (bitmap.width > 1280) Bitmap.createScaledBitmap(bitmap, 1280, (bitmap.height * 1280f / bitmap.width).toInt(), true) else bitmap
-                    val bytes = java.io.ByteArrayOutputStream().use { out -> scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, out); out.toByteArray() }
+                    val bytes = java.io.ByteArrayOutputStream().use { out -> scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 78, out); out.toByteArray() }
                     if (scaled !== bitmap) scaled.recycle()
                     bitmap.recycle()
                     sendImageToVision(Base64.encodeToString(bytes, Base64.NO_WRAP), key)
-                } catch (e: Exception) { status.text = "Ошибка подготовки фото: ${e.message}" }
+                } catch (e: Exception) {
+                    frameBusy = false
+                    status.text = "Ошибка подготовки кадра: ${e.message}"
+                    scheduleNextFrame()
+                }
             }
         })
     }
 
+    private fun scheduleNextFrame() {
+        if (liveScan && !isFinishing) scanHandler.postDelayed(liveFrameTask, 3000)
+    }
+
     private fun sendImageToVision(encoded: String, key: String) {
-        status.text = "ИИ рассматривает изображение…"
+        status.text = "ИИ анализирует текущий кадр…"
         val vehicle = profile.selectedItem.toString()
-        val prompt = """Ты — помощник по диагностике автомобилей и грузовиков. На фото транспорт: $vehicle.
-Определи только детали, которые действительно различимы. Верни строго JSON без markdown:
-{"parts":[{"name":"название детали","description":"что это и для чего","box_2d":[ymin,xmin,ymax,xmax],"confidence":0.0}]}
+        val prompt = """Ты — помощник по диагностике автомобилей и грузовиков. На кадре транспорт: $vehicle.
+Определи только отчётливо видимые детали. Верни строго JSON без markdown:
+{"voice_summary":"Короткое естественное объяснение вслух на русском, до 20 слов","parts":[{"name":"название детали","description":"что это и для чего","box_2d":[ymin,xmin,ymax,xmax],"confidence":0.0}]}
 Координаты box_2d — целые числа от 0 до 1000 относительно всего изображения: сверху, слева, снизу, справа.
-Не угадывай скрытые детали. Если ничего нельзя уверенно определить, верни {"parts":[]}.
-Не делай вывод о неисправности только по внешнему виду."""
+Не угадывай скрытые детали. Если нет уверенности, верни {"voice_summary":"Не могу уверенно определить детали","parts":[]}. Не диагностируй поломку только по внешнему виду."""
         val part = JSONObject().put("inline_data", JSONObject().put("mime_type","image/jpeg").put("data",encoded))
         val textPart = JSONObject().put("text",prompt)
         val payload = JSONObject().put("contents", org.json.JSONArray().put(JSONObject().put("parts",org.json.JSONArray().put(part).put(textPart))))
@@ -167,31 +210,41 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     val result = JSONObject(raw).getJSONArray("candidates").getJSONObject(0)
                         .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text")
                     val clean = result.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
-                    val parts = JSONObject(clean).optJSONArray("parts") ?: org.json.JSONArray()
+                    val visionJson = JSONObject(clean)
+                    val parts = visionJson.optJSONArray("parts") ?: org.json.JSONArray()
                     val boxes = ArrayList<DetectionOverlay.DetectedPart>()
                     val descriptions = StringBuilder()
+                    val spokenSummary = visionJson.optString("voice_summary", "")
                     for (i in 0 until parts.length()) {
                         val item = parts.getJSONObject(i)
                         val box = item.optJSONArray("box_2d") ?: continue
                         if (box.length() < 4) continue
                         val coords = FloatArray(4) { n -> box.optDouble(n, 0.0).toFloat().coerceIn(0f,1000f) }
                         val name = item.optString("name","Деталь")
-                        boxes.add(DetectionOverlay.DetectedPart(name, coords))
+                        val confidence = item.optDouble("confidence",0.0).toFloat()
+                        if (confidence >= 0.35f) boxes.add(DetectionOverlay.DetectedPart(name, coords, confidence))
                         descriptions.append("• ").append(name).append(" — ").append(item.optString("description"))
-                            .append(" (уверенность ").append((item.optDouble("confidence",0.0)*100).toInt()).append("%)\n")
+                            .append(" (уверенность ").append((confidence*100).toInt()).append("%)\n")
                     }
                     runOnUiThread {
                         detectionOverlay.setParts(boxes)
-                        answer.text = if (descriptions.isEmpty()) "Не удалось уверенно распознать детали. Поднеси камеру ближе, улучши освещение и повтори снимок." else "Найденные детали на фото:\n\n$descriptions\nПроверь подписи визуально: ИИ может ошибаться."
-                        status.text = "Анализ завершён • найдено деталей: ${boxes.size}"
+                        answer.text = if (descriptions.isEmpty()) "Пока не удалось уверенно определить детали. Наведи камеру ближе и обеспечь хорошее освещение." else "Детали в текущем кадре:\n\n$descriptions\nПодписи обновляются по мере движения камеры. ИИ может ошибаться."
+                        status.text = if (liveScan) "Живой анализ • найдено деталей: ${boxes.size}" else "Анализ кадра завершён • ${boxes.size} деталей"
+                        val signature = boxes.map { it.name }.distinct().sorted().joinToString("|")
+                        if (liveScan && signature.isNotBlank() && signature != lastSpokenSignature) {
+                            lastSpokenSignature = signature
+                            val narration = spokenSummary.ifBlank { "В кадре: " + boxes.joinToString(", ") { it.name } }
+                            tts.speak(narration, TextToSpeech.QUEUE_FLUSH, null, "live-mechanic-narration")
+                        }
                     }
                 }
             } catch (e: Exception) {
-                runOnUiThread { status.text = "Ошибка распознавания"; answer.text = "Gemini не смог проанализировать снимок: ${e.message}" }
+                runOnUiThread { status.text = "Ошибка распознавания"; answer.text = "Gemini не смог проанализировать кадр: ${e.message}" }
+            } finally {
+                runOnUiThread { frameBusy = false; scheduleNextFrame() }
             }
         }.start()
     }
-
     private fun ask(question: String) {
         if (question.isBlank()) return
         val key = prefs.getString("api_key", "").orEmpty()
@@ -267,7 +320,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         if (requestCode == 20 && hasCamera()) startCamera() else status.text = "Для камеры нужно разрешение"
     }
     private class DetectionOverlay(context: android.content.Context) : View(context) {
-        data class DetectedPart(val name: String, val box: FloatArray)
+        data class DetectedPart(val name: String, val box: FloatArray, val confidence: Float)
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private var items: List<DetectedPart> = emptyList()
         fun setParts(parts: List<DetectedPart>) { items = parts; invalidate() }
@@ -289,5 +342,5 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     override fun onInit(statusCode: Int) { if (statusCode == TextToSpeech.SUCCESS) tts.language = Locale("ru") }
-    override fun onDestroy() { speech?.destroy(); tts.stop(); tts.shutdown(); super.onDestroy() }
+    override fun onDestroy() { liveScan = false; scanHandler.removeCallbacks(liveFrameTask); speech?.destroy(); tts.stop(); tts.shutdown(); super.onDestroy() }
 }
