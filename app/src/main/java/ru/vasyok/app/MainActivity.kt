@@ -129,6 +129,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         actionButton("⚙", "Настройки и подключение Pemius") { showInfo() }
         actionButton("⌘", "Подключить GitHub") { showGitHubConnectDialog() }
         actionButton("▣", "Сборки и APK") { showBuilds() }
+        actionButton("⚒", "Мастерская приложений") { showAppFactory() }
         actionButton("▤", "Память Абсолюта") { showMemoryEditor() }
         voiceToggle = actionButton(if (autoSpeak) "🔊" else "🔇", "Включить или выключить озвучивание") {
             autoSpeak = !autoSpeak
@@ -309,6 +310,82 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 SecureGitHubTokenStore.clear(this)
                 setStatus("GitHub отключён на этом устройстве")
                 dialog.dismiss()
+            }
+        }
+        dialog.show()
+    }
+
+
+    private fun showAppFactory() {
+        val token = SecureGitHubTokenStore.read(this)
+        if (token.isBlank()) {
+            Toast.makeText(this, "Сначала подключи GitHub.", Toast.LENGTH_LONG).show()
+            showGitHubConnectDialog()
+            return
+        }
+        val projectName = EditText(this).apply {
+            hint = "Название проекта латиницей"
+            setText("My First App")
+            setSingleLine(true)
+            setTextColor(primaryText)
+        }
+        val packageName = EditText(this).apply {
+            hint = "Например: ru.myname.myapp"
+            setText("ru.myname.myapp")
+            setSingleLine(true)
+            setTextColor(primaryText)
+        }
+        val fields = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+            addView(label("Создай отдельное Android-приложение прямо из Абсолюта. Исходники появятся в твоём GitHub, не затрагивая основное приложение.", 13f, secondaryText))
+            addView(label("Название проекта", 12f, accent).apply { setPadding(0, dp(12), 0, dp(4)) })
+            addView(projectName)
+            addView(label("Package name", 12f, accent).apply { setPadding(0, dp(12), 0, dp(4)) })
+            addView(packageName)
+            addView(label("Пока создаётся чистый Kotlin/Android-проект с Gradle, Activity, README и smoke-test. Следующий этап — ИИ-редактор, который сможет менять файлы по твоим русским командам.", 12f, secondaryText)
+                .apply { setPadding(0, dp(12), 0, 0) })
+        }
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle("Мастерская приложений")
+            .setView(ScrollView(this).apply { addView(fields) })
+            .setPositiveButton("Создать проект", null)
+            .setNegativeButton("Отмена", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val name = projectName.text.toString().trim()
+                val pkg = packageName.text.toString().trim()
+                if (name.isBlank() || pkg.isBlank()) {
+                    Toast.makeText(this, "Заполни название и package name.", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                setStatus("Создаю проект в GitHub…")
+                scope.launch {
+                    try {
+                        val result = withContext(Dispatchers.IO) {
+                            AppFactory.create(
+                                github = GitHubWorkspaceClient(token),
+                                repo = "rozamambetova06-afk/Koks",
+                                branch = "absolute-agent/app-factory-ui",
+                                projectName = name,
+                                packageName = pkg,
+                                directory = "apps/" + name.lowercase()
+                                    .replace(Regex("[^a-z0-9]+"), "-").trim('-')
+                            )
+                        }
+                        setStatus("Проект создан • ${result.fileCount} файлов")
+                        android.app.AlertDialog.Builder(this@MainActivity)
+                            .setTitle("Проект создан")
+                            .setMessage("Папка: ${result.directory}\nФайлов: ${result.fileCount}\nКоммит: ${result.commitSha.take(10)}\n\nИсходники сохранены в GitHub. Следующим шагом подключим ИИ-редактирование и сборку APK.")
+                            .setPositiveButton("Понятно", null)
+                            .show()
+                    } catch (e: Exception) {
+                        setStatus("Не удалось создать проект")
+                        Toast.makeText(this@MainActivity, e.message ?: "Ошибка создания проекта.", Toast.LENGTH_LONG).show()
+                    }
+                }
             }
         }
         dialog.show()
