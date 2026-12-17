@@ -47,6 +47,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         super.onCreate(savedInstanceState)
         tts = TextToSpeech(this, this)
         autoSpeak = prefs.getBoolean("auto_speak", false)
+        DiagnosticStore.install(this)
         showChat()
         restoreHistory()
         when {
@@ -129,6 +130,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         actionButton("⚙", "Настройки и подключение Pemius") { showInfo() }
         actionButton("⌘", "Подключить GitHub") { showGitHubConnectDialog() }
         actionButton("▣", "Сборки и APK") { showBuilds() }
+        actionButton("⚠", "Диагностика и отчёт об ошибках") { showDiagnostics() }
         actionButton("▤", "Память Абсолюта") { showMemoryEditor() }
         voiceToggle = actionButton(if (autoSpeak) "🔊" else "🔇", "Включить или выключить озвучивание") {
             autoSpeak = !autoSpeak
@@ -502,6 +504,45 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
     }
 
+
+    private fun showDiagnostics() {
+        val preview = EditText(this).apply {
+            setText(DiagnosticStore.buildReport(this@MainActivity))
+            textSize = 12f
+            setTextColor(primaryText)
+            minLines = 10
+            maxLines = 18
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            setTextIsSelectable(true)
+            gravity = Gravity.TOP
+        }
+        val scroll = ScrollView(this).apply { addView(preview) }
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle("Диагностика Абсолюта")
+            .setView(scroll)
+            .setPositiveButton("Поделиться", null)
+            .setNeutralButton("Скопировать", null)
+            .setNegativeButton("Закрыть", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "Диагностика приложения Абсолют")
+                    putExtra(Intent.EXTRA_TEXT, preview.text.toString())
+                }
+                startActivity(Intent.createChooser(sendIntent, "Передать отчёт"))
+                dialog.dismiss()
+            }
+            dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Диагностика Абсолюта", preview.text))
+                Toast.makeText(this, "Отчёт скопирован. Его можно вставить сюда в чат.", Toast.LENGTH_LONG).show()
+            }
+        }
+        dialog.show()
+    }
+
     private fun updateVoiceToggle() {
         if (::voiceToggle.isInitialized) voiceToggle.text = if (autoSpeak) "🔊 Голос: ВКЛ" else "🔇 Голос: ВЫКЛ"
     }
@@ -639,6 +680,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 if (autoSpeak) speakText(answer)
                 setStatus("Pemius • $model")
             } catch (e: Exception) {
+                DiagnosticStore.record(this@MainActivity, "Облачный агент / Pemius", e)
                 messages.removeView(waiting.parent as View)
                 addMessage("Абсолют", "Не удалось получить ответ от Pemius: ${e.message ?: "проверь API-ключ и баланс"}.")
                 setStatus("Ошибка облачного подключения • проверь интернет и настройки API")
