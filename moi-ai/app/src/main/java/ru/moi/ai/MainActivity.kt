@@ -122,7 +122,7 @@ fun MoiAiApp() {
     var tab by remember { mutableIntStateOf(0) }
     var apiKey by remember { mutableStateOf(prefs.getString("api_key", "") ?: "") }
     var model by remember { mutableStateOf(prefs.getString("model", "") ?: "") }
-    var endpoint by remember { mutableStateOf(prefs.getString("endpoint", "https://api.pemius.com/v1/chat/completions") ?: "") }
+    var endpoint by remember { mutableStateOf((prefs.getString("endpoint", "https://pemius.com/v1/chat/completions") ?: "https://pemius.com/v1/chat/completions").replace("https://api.pemius.com", "https://pemius.com")) }
     var githubTokenDraft by remember { mutableStateOf(SecureGitHubTokenStore.read(context)) }
     var memory by remember { mutableStateOf(prefs.getString("memory", "") ?: "") }
     var memoryDraft by remember { mutableStateOf(memory) }
