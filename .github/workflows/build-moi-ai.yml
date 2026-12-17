@@ -1,4 +1,4 @@
-name: Build Moi AI APK
+name: Build Moi AI APK # app id ru.moi.ai is checked before artifact upload
 on:
   push:
     branches: [ "moi-ai" ]
