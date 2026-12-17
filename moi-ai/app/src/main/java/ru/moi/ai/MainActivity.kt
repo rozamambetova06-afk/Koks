@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -122,6 +123,7 @@ fun MoiAiApp() {
     var apiKey by remember { mutableStateOf(prefs.getString("api_key", "") ?: "") }
     var model by remember { mutableStateOf(prefs.getString("model", "") ?: "") }
     var endpoint by remember { mutableStateOf(prefs.getString("endpoint", "https://api.pemius.com/v1/chat/completions") ?: "") }
+    var githubTokenDraft by remember { mutableStateOf(SecureGitHubTokenStore.read(context)) }
     var memory by remember { mutableStateOf(prefs.getString("memory", "") ?: "") }
     var memoryDraft by remember { mutableStateOf(memory) }
     var selfAudit by remember { mutableStateOf(prefs.getString("self_audit", "") ?: "") }
@@ -223,7 +225,12 @@ $journal
 РЕКОМЕНДАЦИИ ПО СОБСТВЕННОМУ УЛУЧШЕНИЮ ПОСЛЕ САМОПРОВЕРКИ:
 $selfAudit
 ПРАВИЛА: давай конкретный следующий шаг, если это уместно. Если не хватает важного контекста — задай один ясный вопрос. Помогай пользователю самому принимать решения."""
-                val answer=askModel(system,question,true)
+                val githubConnected = SecureGitHubTokenStore.read(context).isNotBlank()
+                val answer = if (githubConnected) {
+                    val agentHistory = JSONArray()
+                    history.takeLast(24).forEach { agentHistory.put(JSONObject().put("role", it.role).put("content", it.text)) }
+                    withContext(Dispatchers.IO) { AgentRuntime.complete(context, apiKey, model, agentHistory, memory) }
+                } else askModel(system,question,true)
                 history.add(ChatLine("assistant",answer)); saveHistory()
                 if(speak) tts?.speak(answer,TextToSpeech.QUEUE_FLUSH,null,"moi_reply")
                 if (autoMemory && history.size >= 4) {
@@ -619,6 +626,30 @@ $selfAudit
                                 Text("Помощник ищет слабые места в собственной работе и сохраняет рекомендации для следующих ответов.", color = muted, style = MaterialTheme.typography.bodySmall)
                                 Button(onClick = { runSelfAudit() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "Выполняется…" else "Проверить качество помощи") }
                                 if (selfAudit.isNotBlank()) Text(selfAudit, color = ink)
+                            }
+                        }
+                        Card(colors = CardDefaults.cardColors(containerColor = panel), shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.Code, null, tint = mint); Spacer(Modifier.width(9.dp)); Text("Автономный разработчик — GitHub", style = MaterialTheme.typography.titleMedium, color = ink) }
+                                Text("Отдельный токен GitHub хранится в зашифрованном хранилище Android и не отправляется в чат.", color = muted, style = MaterialTheme.typography.bodySmall)
+                                OutlinedTextField(githubTokenDraft, { githubTokenDraft = it }, Modifier.fillMaxWidth(), label = { Text("GitHub token") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                                Button(onClick = {
+                                    val candidate = githubTokenDraft.trim()
+                                    if (candidate.isBlank()) status = "Вставь GitHub-токен в это поле."
+                                    else if (!busy) {
+                                        busy = true
+                                        scope.launch {
+                                            try {
+                                                val info = withContext(Dispatchers.IO) { GitHubWorkspaceClient(candidate).checkRepositoryAccess("rozamambetova06-afk/Koks") }
+                                                SecureGitHubTokenStore.save(context, candidate)
+                                                status = "GitHub подключён: " + info.optString("full_name") + ". Чтение подтверждено. Для записи нужны Contents, Actions и Pull requests: Read and write."
+                                            } catch (e: Exception) { status = "Не удалось подключить GitHub: " + (e.message ?: "проверь права токена") }
+                                            finally { busy = false }
+                                        }
+                                    }
+                                }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "Проверяю доступ…" else "Проверить и подключить GitHub") }
+                                OutlinedButton(onClick = { SecureGitHubTokenStore.clear(context); githubTokenDraft = ""; status = "GitHub отключён на этом телефоне." }, modifier = Modifier.fillMaxWidth()) { Text("Отключить GitHub") }
+                                Text("Нужны права репозитория: Contents (read/write), Actions (read/write), Pull requests (read/write), Metadata (read). Не присылай токен в чат.", color = muted, style = MaterialTheme.typography.bodySmall)
                             }
                         }
                         Card(colors = CardDefaults.cardColors(containerColor = panel), shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp)) {
