@@ -226,10 +226,22 @@ $journal
 $selfAudit
 ПРАВИЛА: давай конкретный следующий шаг, если это уместно. Если не хватает важного контекста — задай один ясный вопрос. Помогай пользователю самому принимать решения."""
                 val githubConnected = SecureGitHubTokenStore.read(context).isNotBlank()
+                var usedAgentFallback = false
                 val answer = if (githubConnected) {
                     val agentHistory = JSONArray()
                     history.takeLast(24).forEach { agentHistory.put(JSONObject().put("role", it.role).put("content", it.text)) }
-                    withContext(Dispatchers.IO) { AgentRuntime.complete(context, apiKey, model, agentHistory, memory) }
+                    try {
+                        withContext(Dispatchers.IO) { AgentRuntime.complete(context, apiKey, model, agentHistory, memory) }
+                    } catch (agentError: Exception) {
+                        val detail = agentError.message.orEmpty()
+                        val gatewayFailure = listOf("Pemius API (500)", "Pemius API (502)", "Pemius API (503)",
+                            "Pemius API (504)", "Pemius API (522)", "Pemius API (524)").any { detail.contains(it) }
+                        if (!gatewayFailure) throw agentError
+                        // Keep the conversation usable when the tool-enabled agent route fails upstream.
+                        // This fallback answers normally but deliberately does not claim GitHub actions ran.
+                        usedAgentFallback = true
+                        askModel(system, question, true)
+                    }
                 } else askModel(system,question,true)
                 history.add(ChatLine("assistant",answer)); saveHistory()
                 if(speak) tts?.speak(answer,TextToSpeech.QUEUE_FLUSH,null,"moi_reply")
@@ -247,7 +259,9 @@ $selfAudit
                         }
                     }
                 }
-                status="Ответ получен. История сохранена."
+                status = if (usedAgentFallback) {
+                    "Обычный чат ответил. Режим GitHub временно недоступен из-за ошибки Pemius; команды GitHub не выполнялись."
+                } else "Ответ получен. История сохранена."
             } catch(e:Exception) {
                 history.add(ChatLine("assistant","Не удалось получить ответ: ${e.message ?: "ошибка соединения"}")); saveHistory()
                 status="Проверь Pemius, интернет, название модели и адрес API."
