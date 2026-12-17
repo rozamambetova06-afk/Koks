@@ -90,7 +90,7 @@ class PrioraActivity : Activity(), TextToSpeech.OnInitListener {
                 setTextColor(Color.WHITE); setBackgroundColor(0xFF1C3042.toInt())
                 setOnClickListener {
                     selected = "$node: наведи камеру на узел. Перед работой заглуши двигатель и исключи самопроизвольный запуск."
-                    overlay.text = "▣ $node\nЗелёная метка — выбранная область. Это подсказка, не автоматическое распознавание."
+                    this@PrioraActivity.overlay.text = "▣ $node\nЗелёная метка — выбранная область. Это подсказка, не автоматическое распознавание."
                     if (ttsReady) speech.speak(selected, TextToSpeech.QUEUE_FLUSH, null, "node")
                 }
             }, GridLayout.LayoutParams().apply {
