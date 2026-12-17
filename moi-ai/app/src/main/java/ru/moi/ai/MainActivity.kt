@@ -48,6 +48,9 @@ import java.util.concurrent.TimeUnit
 
 data class ChatLine(val role: String, val text: String)
 
+private const val PEMIUS_ENDPOINT = "https://pemius.com/v1/chat/completions"
+private const val DEFAULT_MODEL = "gpt-6-astra"
+
 private fun makeDiagnostic(error: Throwable, endpoint: String, model: String, route: String): String {
     val raw = (error.message ?: error.javaClass.simpleName).replace(Regex("(?i)Bearer\\s+[^\\s,]+"), "Bearer [скрыт]")
         .replace(Regex("(?i)(api[_-]?key|token)[=: ]+[^\\s,]+"), "секрет=[скрыто]").take(500)
@@ -149,8 +152,9 @@ fun MoiAiApp() {
     val scope = rememberCoroutineScope()
     var tab by remember { mutableIntStateOf(0) }
     var apiKey by remember { mutableStateOf(prefs.getString("api_key", "") ?: "") }
-    var model by remember { mutableStateOf(prefs.getString("model", "") ?: "") }
-    var endpoint by remember { mutableStateOf((prefs.getString("endpoint", "https://pemius.com/v1/chat/completions") ?: "https://pemius.com/v1/chat/completions").replace("https://api.pemius.com", "https://pemius.com")) }
+    val model = DEFAULT_MODEL
+    val endpoint = PEMIUS_ENDPOINT
+    LaunchedEffect(Unit) { prefs.edit().putString("model", DEFAULT_MODEL).putString("endpoint", PEMIUS_ENDPOINT).apply() }
     var githubTokenDraft by remember { mutableStateOf(SecureGitHubTokenStore.read(context)) }
     var memory by remember { mutableStateOf(prefs.getString("memory", "") ?: "") }
     var memoryDraft by remember { mutableStateOf(memory) }
@@ -169,7 +173,7 @@ fun MoiAiApp() {
     var input by remember { mutableStateOf("") }
     var sendAfterVoice by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("Добавь API-ключ и модель Pemius в настройках.") }
+    var status by remember { mutableStateOf("Добавь API-ключ Pemius в настройках — сервер и модель уже настроены.") }
     var diagnosticReport by remember { mutableStateOf(prefs.getString("last_diagnostic", "") ?: "") }
     var goalsInput by remember { mutableStateOf("") }
     var taskInput by remember { mutableStateOf("") }
@@ -197,7 +201,7 @@ fun MoiAiApp() {
         status = "Данные сохранены в защищённом хранилище телефона."
     }
     suspend fun askModel(system: String, user: String, includeHistory: Boolean = false): String {
-        if (apiKey.isBlank() || model.isBlank()) throw IllegalStateException("Сначала укажи API-ключ и модель Pemius в настройках.")
+        if (apiKey.isBlank()) throw IllegalStateException("Сначала добавь API-ключ Pemius в настройках.")
         val messages = JSONArray().put(JSONObject().put("role","system").put("content",system))
         if (includeHistory) history.takeLast(24).forEach { messages.put(JSONObject().put("role",it.role).put("content",it.text)) }
         if (!includeHistory || history.lastOrNull()?.text != user) messages.put(JSONObject().put("role","user").put("content",user))
@@ -234,7 +238,7 @@ fun MoiAiApp() {
     fun sendMessage() {
         val question=input.trim()
         if(question.isEmpty() || busy) return
-        if(apiKey.isBlank() || model.isBlank()) { tab=5; status="Сначала подключи Pemius API."; return }
+        if(apiKey.isBlank()) { tab=5; status="Сначала добавь API-ключ Pemius."; return }
         history.add(ChatLine("user",question)); input=""; saveHistory(); busy=true
         scope.launch {
             try {
@@ -416,12 +420,12 @@ $selfAudit
                         ) {
                             Surface(
                                 shape = androidx.compose.foundation.shape.CircleShape,
-                                color = if (apiKey.isNotBlank() && model.isNotBlank()) androidx.compose.ui.graphics.Color(0xFF173B39) else androidx.compose.ui.graphics.Color(0xFF332B20)
+                                color = if (apiKey.isNotBlank()) androidx.compose.ui.graphics.Color(0xFF173B39) else androidx.compose.ui.graphics.Color(0xFF332B20)
                             ) {
                                 Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Default.Circle, null, modifier = Modifier.size(7.dp), tint = if (apiKey.isNotBlank() && model.isNotBlank()) mint else androidx.compose.ui.graphics.Color(0xFFFFC078))
                                     Spacer(Modifier.width(6.dp))
-                                    Text(if (apiKey.isNotBlank() && model.isNotBlank()) "Pemius настроен" else "API не подключён", style = MaterialTheme.typography.labelSmall, color = ink)
+                                    Text(if (apiKey.isNotBlank()) "Pemius настроен" else "API не подключён", style = MaterialTheme.typography.labelSmall, color = ink)
                                 }
                             }
                             Spacer(Modifier.weight(1f))
@@ -720,11 +724,10 @@ $selfAudit
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.Cloud, null, tint = accent); Spacer(Modifier.width(9.dp)); Text("Подключение Pemius API", style = MaterialTheme.typography.titleMedium, color = ink) }
                                 OutlinedTextField(apiKey, { apiKey = it }, Modifier.fillMaxWidth(), label = { Text("API-ключ") }, singleLine = true)
-                                OutlinedTextField(model, { model = it }, Modifier.fillMaxWidth(), label = { Text("Название модели") }, singleLine = true)
-                                OutlinedTextField(endpoint, { endpoint = it }, Modifier.fillMaxWidth(), label = { Text("Адрес API") }, singleLine = true)
+                                Text("Модель: GPT-6 Astra · Сервер Pemius подключён автоматически.", color = muted, style = MaterialTheme.typography.bodySmall)
                                 Row(verticalAlignment = Alignment.CenterVertically) { Text("Озвучивать ответы", Modifier.weight(1f), color = ink); Switch(speak, { speak = it }) }
                                 Row(verticalAlignment = Alignment.CenterVertically) { Text("Автоматически обновлять память", Modifier.weight(1f), color = ink); Switch(autoMemory, { autoMemory = it }) }
-                                Button(onClick = { prefs.edit().putString("api_key", apiKey.trim()).putString("model", model.trim()).putString("endpoint", endpoint.trim()).putBoolean("speak", speak).putBoolean("auto_memory", autoMemory).apply(); status = "Настройки Pemius сохранены." }, modifier = Modifier.fillMaxWidth()) { Text("Сохранить настройки API") }
+                                Button(onClick = { prefs.edit().putString("api_key", apiKey.trim()).putString("model", DEFAULT_MODEL).putString("endpoint", PEMIUS_ENDPOINT).putBoolean("speak", speak).putBoolean("auto_memory", autoMemory).apply(); status = "Ключ Pemius и настройки сохранены." }, modifier = Modifier.fillMaxWidth()) { Text("Сохранить настройки") }
                                 Text("Ключ хранится в зашифрованном хранилище Android. Не вставляй его в сообщения и не публикуй.", color = muted, style = MaterialTheme.typography.bodySmall)
                             }
                         }
