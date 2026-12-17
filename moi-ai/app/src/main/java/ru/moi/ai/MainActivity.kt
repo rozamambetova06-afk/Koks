@@ -125,6 +125,7 @@ fun MoiAiApp() {
     var memory by remember { mutableStateOf(prefs.getString("memory", "") ?: "") }
     var memoryDraft by remember { mutableStateOf(memory) }
     var selfAudit by remember { mutableStateOf(prefs.getString("self_audit", "") ?: "") }
+    var progressReport by remember { mutableStateOf(prefs.getString("progress_report", "") ?: "") }
     var journal by remember { mutableStateOf(prefs.getString("journal", "") ?: "") }
     var journalDraft by remember { mutableStateOf("") }
     var financeNote by remember { mutableStateOf(prefs.getString("finance_note", "") ?: "") }
@@ -239,6 +240,20 @@ $journal
             } finally { busy=false }
         }
     }
+    fun runProgressReview() {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                val prompt = """Составь честный обзор прогресса пользователя по доступным данным. Разделы: 1) что уже движется вперёд; 2) что застопорилось и какие возможны препятствия (не выдавай догадки за факты); 3) что требует приоритета; 4) три конкретных действия на ближайшие 7 дней; 5) один вопрос, который поможет уточнить картину. Если данных мало — прямо скажи, чего не хватает. Цели: ${goalItems.joinToString("; ")}. Задачи: ${taskItems.joinToString("; ")}. Дневник: $journal. Финансы: ${financeItems.takeLast(25).joinToString("; ")}. Контекст: $memory."""
+                val result = askModel("Ты — аналитик личного прогресса. Не выдумывай достижения и не осуждай пользователя.", prompt, true)
+                progressReport = result
+                prefs.edit().putString("progress_report", result).apply()
+                status = "Обзор прогресса готов и сохранён."
+            } catch (e: Exception) { status = "Не удалось проанализировать прогресс: ${e.message}" }
+            finally { busy = false }
+        }
+    }
     fun runSelfAudit() {
         if(busy) return
         busy=true
@@ -331,6 +346,11 @@ $journal
                         Button(onClick=savePersonalData,modifier=Modifier.fillMaxWidth()) { Text("Сохранить память") }
                         OutlinedButton(onClick={memoryDraft="";memory="";prefs.edit().remove("memory").apply();status="Локальная память очищена."},modifier=Modifier.fillMaxWidth()) { Text("Очистить память") }
                         Spacer(Modifier.height(14.dp))
+                        Text("Анализ личного прогресса",style=MaterialTheme.typography.titleMedium)
+                        Text("Сопоставляет цели, задачи, дневник и записи о финансах, чтобы предложить приоритеты.")
+                        Button(onClick=::runProgressReview,enabled=!busy,modifier=Modifier.fillMaxWidth()) { Text("Проанализировать мой прогресс") }
+                        if(progressReport.isNotBlank()) Card(Modifier.fillMaxWidth().padding(top=8.dp)) { Text(progressReport,Modifier.padding(12.dp)) }
+                        Spacer(Modifier.height(16.dp))
                         Text("Самопроверка ИИ",style=MaterialTheme.typography.titleMedium)
                         Text("Помощник анализирует качество своей помощи, выявляет пробелы контекста и предлагает, что улучшить. Это анализ, а не автоматическое переобучение модели.")
                         Button(onClick=::runSelfAudit,enabled=!busy,modifier=Modifier.fillMaxWidth()) { Text(if(busy) "Выполняется…" else "Проверить качество моей помощи") }
