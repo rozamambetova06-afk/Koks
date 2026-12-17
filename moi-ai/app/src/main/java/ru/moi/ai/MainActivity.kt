@@ -279,104 +279,360 @@ $selfAudit
             finally { busy=false }
         }
     }
-    MaterialTheme(colorScheme=darkColorScheme(primary=androidx.compose.ui.graphics.Color(0xFF82B1FF),secondary=androidx.compose.ui.graphics.Color(0xFF80CBC4),surface=androidx.compose.ui.graphics.Color(0xFF171B22),background=androidx.compose.ui.graphics.Color(0xFF101319))) {
+    val ink = androidx.compose.ui.graphics.Color(0xFFF2F4FF)
+    val muted = androidx.compose.ui.graphics.Color(0xFF9AA7C2)
+    val bg = androidx.compose.ui.graphics.Color(0xFF0B1020)
+    val panel = androidx.compose.ui.graphics.Color(0xFF151E31)
+    val accent = androidx.compose.ui.graphics.Color(0xFF91A4FF)
+    val mint = androidx.compose.ui.graphics.Color(0xFF69DCC7)
+    MaterialTheme(
+        colorScheme = darkColorScheme(
+            primary = accent,
+            onPrimary = androidx.compose.ui.graphics.Color(0xFF10172B),
+            secondary = mint,
+            background = bg,
+            surface = panel,
+            surfaceVariant = androidx.compose.ui.graphics.Color(0xFF202B42),
+            primaryContainer = androidx.compose.ui.graphics.Color(0xFF26345A),
+            onSurface = ink,
+            onBackground = ink,
+            onSurfaceVariant = androidx.compose.ui.graphics.Color(0xFFD0D8EB)
+        )
+    ) {
         Scaffold(
-            topBar={ TopAppBar(title={ Text("МОЙ ИИ") }, actions={ IconButton(onClick={tab=5}) { Icon(Icons.Default.Settings,"Настройки") } }) },
-            bottomBar={
-                NavigationBar {
-                    val labels=listOf("Чат","Цели","Задачи","Финансы","День","Ещё")
-                    val icons=listOf(Icons.Default.Chat,Icons.Default.Flag,Icons.Default.CheckCircle,Icons.Default.AccountBalanceWallet,Icons.Default.Favorite,Icons.Default.MoreHoriz)
-                    labels.forEachIndexed { index,label -> NavigationBarItem(selected=tab==index,onClick={tab=index},icon={Icon(icons[index],null)},label={Text(label)}) }
+            containerColor = bg,
+            topBar = {
+                Surface(color = bg, shadowElevation = 0.dp) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(15.dp),
+                            color = androidx.compose.ui.graphics.Color(0xFF26345A)
+                        ) {
+                            Icon(Icons.Default.AutoAwesome, null, tint = accent, modifier = Modifier.padding(11.dp).size(23.dp))
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("МОЙ ИИ", style = MaterialTheme.typography.titleLarge, color = ink)
+                            Text("Твой личный помощник", style = MaterialTheme.typography.labelMedium, color = muted)
+                        }
+                        IconButton(onClick = { tab = 5 }) {
+                            Icon(Icons.Default.Settings, "Настройки", tint = muted)
+                        }
+                    }
+                }
+            },
+            bottomBar = {
+                NavigationBar(
+                    containerColor = androidx.compose.ui.graphics.Color(0xFF11192A),
+                    contentColor = muted,
+                    tonalElevation = 8.dp
+                ) {
+                    val labels = listOf("Чат", "Цели", "Задачи", "Финансы", "День", "Ещё")
+                    val icons = listOf(Icons.Default.Chat, Icons.Default.Flag, Icons.Default.CheckCircle, Icons.Default.AccountBalanceWallet, Icons.Default.Favorite, Icons.Default.MoreHoriz)
+                    labels.forEachIndexed { index, label ->
+                        NavigationBarItem(
+                            selected = tab == index,
+                            onClick = { tab = index },
+                            icon = { Icon(icons[index], null, modifier = Modifier.size(21.dp)) },
+                            label = { Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = accent,
+                                selectedTextColor = accent,
+                                indicatorColor = androidx.compose.ui.graphics.Color(0xFF26345A),
+                                unselectedIconColor = muted,
+                                unselectedTextColor = muted
+                            )
+                        )
+                    }
                 }
             }
         ) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding).padding(12.dp)) {
-                Text(status,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.secondary)
-                Spacer(Modifier.height(6.dp))
-                when(tab) {
+            Column(
+                Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)
+            ) {
+                when (tab) {
                     0 -> {
-                        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-                            if(history.isEmpty()) item { Card { Column(Modifier.padding(16.dp)) { Text("Я — твой личный помощник.",style=MaterialTheme.typography.titleLarge); Text("Начнём с главного: что ты хочешь изменить или улучшить в своей жизни?") } } }
-                            itemsIndexed(history) { _,line -> Card(Modifier.fillMaxWidth().padding(vertical=4.dp),colors=CardDefaults.cardColors(containerColor=if(line.role=="user") MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)) { Column(Modifier.padding(12.dp)) { Text(if(line.role=="user") "Ты" else "МОЙ ИИ",style=MaterialTheme.typography.labelMedium); Text(line.text) } } }
-                            if(busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = androidx.compose.foundation.shape.CircleShape,
+                                color = if (apiKey.isNotBlank() && model.isNotBlank()) androidx.compose.ui.graphics.Color(0xFF173B39) else androidx.compose.ui.graphics.Color(0xFF332B20)
+                            ) {
+                                Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Circle, null, modifier = Modifier.size(7.dp), tint = if (apiKey.isNotBlank() && model.isNotBlank()) mint else androidx.compose.ui.graphics.Color(0xFFFFC078))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (apiKey.isNotBlank() && model.isNotBlank()) "Pemius настроен" else "API не подключён", style = MaterialTheme.typography.labelSmall, color = ink)
+                                }
+                            }
+                            Spacer(Modifier.weight(1f))
+                            Text(status, style = MaterialTheme.typography.labelSmall, color = muted, maxLines = 1)
                         }
-                        Row(verticalAlignment=Alignment.CenterVertically) {
-                            OutlinedTextField(input,{input=it},Modifier.weight(1f),placeholder={Text("Напиши или скажи…")},maxLines=4)
-                            IconButton(onClick={permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)}) { Icon(Icons.Default.Mic,"Голосовой ввод") }
-                            IconButton(onClick={sendMessage()},enabled=!busy) { Icon(Icons.Default.Send,"Отправить") }
+                        LazyColumn(
+                            Modifier.weight(1f).fillMaxWidth(),
+                            contentPadding = PaddingValues(top = 4.dp, bottom = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            if (history.isEmpty()) {
+                                item {
+                                    Card(
+                                        modifier = Modifier.fillMaxWidth().padding(top = 24.dp),
+                                        shape = androidx.compose.foundation.shape.RoundedCornerShape(26.dp),
+                                        colors = CardDefaults.cardColors(containerColor = panel)
+                                    ) {
+                                        Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            Surface(
+                                                shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                                                color = androidx.compose.ui.graphics.Color(0xFF26345A)
+                                            ) {
+                                                Icon(Icons.Default.AutoAwesome, null, tint = accent, modifier = Modifier.padding(13.dp).size(28.dp))
+                                            }
+                                            Text("Рад знакомству!", style = MaterialTheme.typography.headlineSmall, color = ink)
+                                            Text(
+                                                "Я — твой личный ИИ-помощник. Буду помогать разбираться в мыслях, двигаться к целям и замечать твой прогресс.",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = muted
+                                            )
+                                            Text("С чего хочешь начать?", style = MaterialTheme.typography.titleMedium, color = mint)
+                                        }
+                                    }
+                                }
+                            }
+                            itemsIndexed(history) { _, line ->
+                                val isUser = line.role == "user"
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
+                                    verticalAlignment = Alignment.Bottom
+                                ) {
+                                    if (!isUser) {
+                                        Surface(
+                                            shape = androidx.compose.foundation.shape.CircleShape,
+                                            color = androidx.compose.ui.graphics.Color(0xFF26345A)
+                                        ) {
+                                            Icon(Icons.Default.AutoAwesome, null, tint = accent, modifier = Modifier.padding(8.dp).size(18.dp))
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                    }
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth(0.86f),
+                                        shape = androidx.compose.foundation.shape.RoundedCornerShape(
+                                            topStart = 21.dp, topEnd = 21.dp,
+                                            bottomEnd = if (isUser) 6.dp else 21.dp,
+                                            bottomStart = if (isUser) 21.dp else 6.dp
+                                        ),
+                                        color = if (isUser) androidx.compose.ui.graphics.Color(0xFF29385F) else panel,
+                                        tonalElevation = if (isUser) 1.dp else 0.dp
+                                    ) {
+                                        Column(Modifier.padding(horizontal = 15.dp, vertical = 12.dp)) {
+                                            Text(
+                                                if (isUser) "ТЫ" else "МОЙ ИИ",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (isUser) androidx.compose.ui.graphics.Color(0xFFB8C6FF) else mint
+                                            )
+                                            Spacer(Modifier.height(5.dp))
+                                            Text(line.text, style = MaterialTheme.typography.bodyMedium, color = ink)
+                                        }
+                                    }
+                                    if (isUser) Spacer(Modifier.width(4.dp))
+                                }
+                            }
+                            if (busy) {
+                                item {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Surface(shape = androidx.compose.foundation.shape.CircleShape, color = androidx.compose.ui.graphics.Color(0xFF26345A)) {
+                                            Icon(Icons.Default.AutoAwesome, null, tint = accent, modifier = Modifier.padding(8.dp).size(18.dp))
+                                        }
+                                        Spacer(Modifier.width(10.dp))
+                                        Text("МОЙ ИИ думает…", color = muted, style = MaterialTheme.typography.bodySmall)
+                                        Spacer(Modifier.width(12.dp))
+                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = mint)
+                                    }
+                                }
+                            }
+                        }
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                            color = panel,
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, androidx.compose.ui.graphics.Color(0xFF2A3650)),
+                            shadowElevation = 5.dp
+                        ) {
+                            Row(
+                                Modifier.padding(start = 14.dp, end = 7.dp, top = 7.dp, bottom = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = input,
+                                    onValueChange = { input = it },
+                                    modifier = Modifier.weight(1f),
+                                    placeholder = { Text("Напиши сообщение…", color = muted) },
+                                    maxLines = 4,
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = androidx.compose.ui.graphics.Color.Transparent,
+                                        unfocusedBorderColor = androidx.compose.ui.graphics.Color.Transparent,
+                                        focusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
+                                        unfocusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
+                                        cursorColor = accent
+                                    )
+                                )
+                                IconButton(onClick = { permissionLauncher.launch(Manifest.permission.RECORD_AUDIO) }) {
+                                    Icon(Icons.Default.Mic, "Голосовой ввод", tint = mint)
+                                }
+                                IconButton(
+                                    onClick = { sendMessage() },
+                                    enabled = !busy && input.isNotBlank(),
+                                    modifier = Modifier.size(46.dp)
+                                ) {
+                                    Surface(
+                                        shape = androidx.compose.foundation.shape.CircleShape,
+                                        color = if (!busy && input.isNotBlank()) accent else androidx.compose.ui.graphics.Color(0xFF35415A)
+                                    ) {
+                                        Icon(Icons.Default.Send, "Отправить", tint = androidx.compose.ui.graphics.Color(0xFF10172B), modifier = Modifier.padding(12.dp).size(21.dp))
+                                    }
+                                }
+                            }
                         }
                     }
-                    1 -> Column(Modifier.verticalScroll(rememberScrollState())) {
-                        Text("Мои цели",style=MaterialTheme.typography.titleLarge)
-                        Text("Добавляй направления, к которым хочешь прийти. Помощник будет учитывать их в беседах.")
-                        OutlinedTextField(goalsInput,{goalsInput=it},Modifier.fillMaxWidth(),label={Text("Новая цель")})
-                        Button(onClick={if(goalsInput.isNotBlank()){goalItems.add(goalsInput.trim());goalsInput="";saveList("goals",goalItems)}}) { Text("Добавить цель") }
-                        goalItems.forEachIndexed { i,g -> Row(verticalAlignment=Alignment.CenterVertically) { Text(g,Modifier.weight(1f)); IconButton(onClick={goalItems.removeAt(i);saveList("goals",goalItems)}) { Icon(Icons.Default.Delete,"Удалить") } } }
+                    1 -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Text("Мои цели", style = MaterialTheme.typography.headlineSmall, color = ink)
+                        Text("Большие направления, к которым ты хочешь прийти.", color = muted)
+                        Card(colors = CardDefaults.cardColors(containerColor = panel), shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedTextField(goalsInput, { goalsInput = it }, Modifier.fillMaxWidth(), label = { Text("Новая цель") }, leadingIcon = { Icon(Icons.Default.Flag, null) })
+                                Button(onClick = { if (goalsInput.isNotBlank()) { goalItems.add(goalsInput.trim()); goalsInput = ""; saveList("goals", goalItems) } }, modifier = Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)) {
+                                    Icon(Icons.Default.Add, null); Spacer(Modifier.width(8.dp)); Text("Добавить цель")
+                                }
+                            }
+                        }
+                        goalItems.forEachIndexed { i, g ->
+                            Card(colors = CardDefaults.cardColors(containerColor = panel), shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp)) {
+                                Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Flag, null, tint = accent); Spacer(Modifier.width(12.dp)); Text(g, Modifier.weight(1f), color = ink)
+                                    IconButton(onClick = { goalItems.removeAt(i); saveList("goals", goalItems) }) { Icon(Icons.Default.Delete, "Удалить", tint = muted) }
+                                }
+                            }
+                        }
                     }
-                    2 -> Column(Modifier.verticalScroll(rememberScrollState())) {
-                        Text("Задачи и ближайшие шаги",style=MaterialTheme.typography.titleLarge)
-                        OutlinedTextField(taskInput,{taskInput=it},Modifier.fillMaxWidth(),label={Text("Что нужно сделать?")})
-                        Button(onClick={if(taskInput.isNotBlank()){taskItems.add(taskInput.trim());taskInput="";saveList("tasks",taskItems)}}) { Text("Добавить задачу") }
-                        taskItems.forEachIndexed { i,t -> Row(verticalAlignment=Alignment.CenterVertically) { Text(t,Modifier.weight(1f)); IconButton(onClick={taskItems.removeAt(i);saveList("tasks",taskItems)}) { Icon(Icons.Default.Check,"Выполнено / удалить") } } }
-                        Text("Отмечай выполненное нажатием на галочку. Удалённые задачи исчезают из списка.",style=MaterialTheme.typography.bodySmall)
+                    2 -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Text("Задачи и ближайшие шаги", style = MaterialTheme.typography.headlineSmall, color = ink)
+                        Text("Маленькие действия превращают планы в результат.", color = muted)
+                        Card(colors = CardDefaults.cardColors(containerColor = panel), shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedTextField(taskInput, { taskInput = it }, Modifier.fillMaxWidth(), label = { Text("Что нужно сделать?") }, leadingIcon = { Icon(Icons.Default.CheckCircle, null) })
+                                Button(onClick = { if (taskInput.isNotBlank()) { taskItems.add(taskInput.trim()); taskInput = ""; saveList("tasks", taskItems) } }, modifier = Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)) {
+                                    Icon(Icons.Default.Add, null); Spacer(Modifier.width(8.dp)); Text("Добавить задачу")
+                                }
+                            }
+                        }
+                        taskItems.forEachIndexed { i, t ->
+                            Card(colors = CardDefaults.cardColors(containerColor = panel), shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp)) {
+                                Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.RadioButtonUnchecked, null, tint = mint); Spacer(Modifier.width(12.dp)); Text(t, Modifier.weight(1f), color = ink)
+                                    IconButton(onClick = { taskItems.removeAt(i); saveList("tasks", taskItems) }) { Icon(Icons.Default.CheckCircle, "Выполнено", tint = mint) }
+                                }
+                            }
+                        }
                     }
-                    3 -> Column(Modifier.verticalScroll(rememberScrollState())) {
-                        Text("Финансы",style=MaterialTheme.typography.titleLarge)
-                        Text("Вводи доходы положительной суммой, расходы — отрицательной. Это личный учёт, не банковское подключение.")
-                        Row(verticalAlignment=Alignment.CenterVertically) {
-                            FilterChip(selected=financeKind=="Доход",onClick={financeKind="Доход"},label={Text("Доход")})
+                    3 -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Text("Финансы", style = MaterialTheme.typography.headlineSmall, color = ink)
+                        Text("Личный учёт доходов и расходов.", color = muted)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            FilterChip(selected = financeKind == "Доход", onClick = { financeKind = "Доход" }, label = { Text("Доход") }, leadingIcon = { Icon(Icons.Default.TrendingUp, null) })
                             Spacer(Modifier.width(8.dp))
-                            FilterChip(selected=financeKind=="Расход",onClick={financeKind="Расход"},label={Text("Расход")})
+                            FilterChip(selected = financeKind == "Расход", onClick = { financeKind = "Расход" }, label = { Text("Расход") }, leadingIcon = { Icon(Icons.Default.TrendingDown, null) })
                         }
-                        OutlinedTextField(amountDraft,{amountDraft=it},Modifier.fillMaxWidth(),label={Text("Сумма в ₽")})
-                        OutlinedTextField(financeDraft,{financeDraft=it},Modifier.fillMaxWidth(),label={Text("За что?")})
-                        Button(onClick={
-                            val v=amountDraft.replace(",",".").toDoubleOrNull()
-                            if(v!=null && v>0) { val signed=if(financeKind=="Доход") v else -v; financeItems.add("${if(signed>0) "+" else ""}${"%.2f".format(Locale.US,signed)} ₽ — ${financeDraft.ifBlank { financeKind }}");saveList("finance_items",financeItems);amountDraft="";financeDraft="" }
-                        }) { Text("Добавить операцию") }
-                        val balance=financeItems.sumOf { it.substringBefore(" ₽").replace(",",".").toDoubleOrNull() ?: 0.0 }
-                        Text("Баланс записей: ${"%.2f".format(Locale("ru","RU"),balance)} ₽",style=MaterialTheme.typography.titleMedium)
-                        financeItems.forEachIndexed { i,item -> Row(verticalAlignment=Alignment.CenterVertically) { Text(item,Modifier.weight(1f)); IconButton(onClick={financeItems.removeAt(i);saveList("finance_items",financeItems)}) { Icon(Icons.Default.Delete,"Удалить запись") } } }
-                        OutlinedTextField(financeNote,{financeNote=it},Modifier.fillMaxWidth().height(100.dp),label={Text("Финансовые цели и пояснения")})
-                        Button(onClick={savePersonalData()}) { Text("Сохранить финансовый контекст") }
+                        Card(colors = CardDefaults.cardColors(containerColor = panel), shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedTextField(amountDraft, { amountDraft = it }, Modifier.fillMaxWidth(), label = { Text("Сумма в ₽") }, leadingIcon = { Icon(Icons.Default.CurrencyRuble, null) })
+                                OutlinedTextField(financeDraft, { financeDraft = it }, Modifier.fillMaxWidth(), label = { Text("За что?") })
+                                Button(onClick = {
+                                    val v = amountDraft.replace(",", ".").toDoubleOrNull()
+                                    if (v != null && v > 0) { val signed = if (financeKind == "Доход") v else -v; financeItems.add("${if (signed > 0) "+" else ""}${"%.2f".format(Locale.US, signed)} ₽ — ${financeDraft.ifBlank { financeKind }}"); saveList("finance_items", financeItems); amountDraft = ""; financeDraft = "" }
+                                }, modifier = Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)) { Text("Добавить операцию") }
+                            }
+                        }
+                        val balance = financeItems.sumOf { it.substringBefore(" ₽").replace(",", ".").toDoubleOrNull() ?: 0.0 }
+                        Card(colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color(0xFF173B39)), shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp)) {
+                            Column(Modifier.padding(18.dp)) {
+                                Text("Баланс записей", color = mint, style = MaterialTheme.typography.labelLarge)
+                                Text("${"%.2f".format(Locale("ru", "RU"), balance)} ₽", color = ink, style = MaterialTheme.typography.headlineMedium)
+                            }
+                        }
+                        financeItems.forEachIndexed { i, item ->
+                            Card(colors = CardDefaults.cardColors(containerColor = panel), shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)) {
+                                Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(item, Modifier.weight(1f), color = ink); IconButton(onClick = { financeItems.removeAt(i); saveList("finance_items", financeItems) }) { Icon(Icons.Default.Delete, "Удалить", tint = muted) }
+                                }
+                            }
+                        }
+                        OutlinedTextField(financeNote, { financeNote = it }, Modifier.fillMaxWidth().height(110.dp), label = { Text("Финансовые цели и пояснения") })
+                        Button(onClick = { savePersonalData() }, modifier = Modifier.fillMaxWidth()) { Text("Сохранить") }
                     }
-                    4 -> Column(Modifier.verticalScroll(rememberScrollState())) {
-                        Text("Ежедневная сверка",style=MaterialTheme.typography.titleLarge)
-                        Text("Не нужно писать красиво. Просто отметь, что произошло и как ты себя чувствуешь.")
-                        OutlinedTextField(journalDraft,{journalDraft=it},Modifier.fillMaxWidth().height(150.dp),label={Text("Как прошёл день? Что получилось? Что было трудно?")})
-                        Button(onClick={if(journalDraft.isNotBlank()){val stamp=SimpleDateFormat("dd.MM.yyyy HH:mm",Locale("ru")).format(Date());journal="$journal\n$stamp: ${journalDraft.trim()}".trim();prefs.edit().putString("journal",journal).apply();journalDraft="";status="Запись дня сохранена."}}) { Text("Сохранить запись дня") }
-                        Spacer(Modifier.height(12.dp))
-                        Text("Напоминание каждый день",style=MaterialTheme.typography.titleMedium)
-                        Row(verticalAlignment=Alignment.CenterVertically) { Text("Напоминать вечером",Modifier.weight(1f)); Switch(reminderEnabled,{reminderEnabled=it;prefs.edit().putBoolean("reminder_enabled",it).apply();context.getSharedPreferences("moi_reminder",Context.MODE_PRIVATE).edit().putBoolean("enabled",it).putString("time",reminderTime).apply();if(it){if(Build.VERSION.SDK_INT>=33 && ContextCompat.checkSelfPermission(context,Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) else DailyReminderReceiver.scheduleNext(context,reminderTime)}else DailyReminderReceiver.cancel(context)}) }
-                        OutlinedTextField(reminderTime,{reminderTime=it.filter { c -> c.isDigit() || c==':' }.take(5)},Modifier.fillMaxWidth(),label={Text("Время (ЧЧ:ММ), например 21:00")},singleLine=true)
-                        Button(onClick={if(reminderTime.matches(Regex("([01]?[0-9]|2[0-3]):[0-5][0-9]"))){prefs.edit().putString("reminder_time",reminderTime).apply();context.getSharedPreferences("moi_reminder",Context.MODE_PRIVATE).edit().putString("time",reminderTime).apply();if(reminderEnabled)DailyReminderReceiver.scheduleNext(context,reminderTime);status="Время напоминания сохранено."}else status="Введи время в формате ЧЧ:ММ."}) { Text("Сохранить время") }
-                        Text("Android может немного сдвигать время доставки для экономии батареи. После перезагрузки телефона напоминание восстанавливается автоматически.",style=MaterialTheme.typography.bodySmall)
+                    4 -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Text("Ежедневная сверка", style = MaterialTheme.typography.headlineSmall, color = ink)
+                        Text("Место, где можно спокойно разобрать свой день.", color = muted)
+                        Card(colors = CardDefaults.cardColors(containerColor = panel), shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedTextField(journalDraft, { journalDraft = it }, Modifier.fillMaxWidth().height(150.dp), label = { Text("Как прошёл день? Что получилось? Что было трудно?") })
+                                Button(onClick = { if (journalDraft.isNotBlank()) { val stamp = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale("ru")).format(Date()); journal = "$journal\n$stamp: ${journalDraft.trim()}".trim(); prefs.edit().putString("journal", journal).apply(); journalDraft = ""; status = "Запись дня сохранена." } }, modifier = Modifier.fillMaxWidth()) { Text("Сохранить запись дня") }
+                            }
+                        }
+                        Card(colors = CardDefaults.cardColors(containerColor = panel), shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("Напоминание каждый день", style = MaterialTheme.typography.titleMedium, color = ink)
+                                Row(verticalAlignment = Alignment.CenterVertically) { Text("Напоминать вечером", Modifier.weight(1f), color = ink); Switch(reminderEnabled, { reminderEnabled = it; prefs.edit().putBoolean("reminder_enabled", it).apply(); context.getSharedPreferences("moi_reminder", Context.MODE_PRIVATE).edit().putBoolean("enabled", it).putString("time", reminderTime).apply(); if (it) { if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) else DailyReminderReceiver.scheduleNext(context, reminderTime) } else DailyReminderReceiver.cancel(context) }) }
+                                OutlinedTextField(reminderTime, { reminderTime = it.filter { c -> c.isDigit() || c == ':' }.take(5) }, Modifier.fillMaxWidth(), label = { Text("Время (ЧЧ:ММ)") }, singleLine = true)
+                                Button(onClick = { if (reminderTime.matches(Regex("([01]?[0-9]|2[0-3]):[0-5][0-9]"))) { prefs.edit().putString("reminder_time", reminderTime).apply(); context.getSharedPreferences("moi_reminder", Context.MODE_PRIVATE).edit().putString("time", reminderTime).apply(); if (reminderEnabled) DailyReminderReceiver.scheduleNext(context, reminderTime); status = "Время напоминания сохранено." } else status = "Введи время в формате ЧЧ:ММ." }, modifier = Modifier.fillMaxWidth()) { Text("Сохранить время") }
+                            }
+                        }
+                        Text("Android может немного сдвигать время доставки. После перезагрузки телефона напоминание восстанавливается автоматически.", color = muted, style = MaterialTheme.typography.bodySmall)
                     }
-                    5 -> Column(Modifier.verticalScroll(rememberScrollState())) {
-                        Text("Память и развитие помощника",style=MaterialTheme.typography.titleLarge)
-                        Text("Память хранится локально на телефоне. Ты можешь просматривать, редактировать и удалять её.")
-                        OutlinedTextField(memoryDraft,{memoryDraft=it},Modifier.fillMaxWidth().height(180.dp),label={Text("Долговременная память")})
-                        Button(onClick={savePersonalData()},modifier=Modifier.fillMaxWidth()) { Text("Сохранить память") }
-                        OutlinedButton(onClick={memoryDraft="";memory="";prefs.edit().remove("memory").apply();status="Локальная память очищена."},modifier=Modifier.fillMaxWidth()) { Text("Очистить память") }
-                        Spacer(Modifier.height(14.dp))
-                        Text("Анализ личного прогресса",style=MaterialTheme.typography.titleMedium)
-                        Text("Сопоставляет цели, задачи, дневник и записи о финансах, чтобы предложить приоритеты.")
-                        Button(onClick={runProgressReview()},enabled=!busy,modifier=Modifier.fillMaxWidth()) { Text("Проанализировать мой прогресс") }
-                        if(progressReport.isNotBlank()) Card(Modifier.fillMaxWidth().padding(top=8.dp)) { Text(progressReport,Modifier.padding(12.dp)) }
-                        Spacer(Modifier.height(16.dp))
-                        Text("Самопроверка ИИ",style=MaterialTheme.typography.titleMedium)
-                        Text("Помощник анализирует качество своей помощи, выявляет пробелы контекста и предлагает, что улучшить. Это анализ, а не автоматическое переобучение модели.")
-                        Button(onClick={runSelfAudit()},enabled=!busy,modifier=Modifier.fillMaxWidth()) { Text(if(busy) "Выполняется…" else "Проверить качество моей помощи") }
-                        if(selfAudit.isNotBlank()) Card(Modifier.fillMaxWidth().padding(top=8.dp)) { Text(selfAudit,Modifier.padding(12.dp)) }
-                        Spacer(Modifier.height(12.dp))
-                        Text("Подключение Pemius API",style=MaterialTheme.typography.titleMedium)
-                        OutlinedTextField(apiKey,{apiKey=it},Modifier.fillMaxWidth(),label={Text("API-ключ")},singleLine=true)
-                        OutlinedTextField(model,{model=it},Modifier.fillMaxWidth(),label={Text("Название модели")},singleLine=true)
-                        OutlinedTextField(endpoint,{endpoint=it},Modifier.fillMaxWidth(),label={Text("Адрес API")},singleLine=true)
-                        Row(verticalAlignment=Alignment.CenterVertically) { Text("Озвучивать ответы",Modifier.weight(1f)); Switch(speak,{speak=it}) }
-                        Row(verticalAlignment=Alignment.CenterVertically) { Text("Автоматически обновлять память",Modifier.weight(1f)); Switch(autoMemory,{autoMemory=it}) }
-                        Button(onClick={prefs.edit().putString("api_key",apiKey.trim()).putString("model",model.trim()).putString("endpoint",endpoint.trim()).putBoolean("speak",speak).putBoolean("auto_memory",autoMemory).apply();status="Настройки Pemius сохранены."},modifier=Modifier.fillMaxWidth()) { Text("Сохранить настройки API") }
-                        Text("Ключ хранится в зашифрованном хранилище Android. Не вставляй его в сообщения и не публикуй.",style=MaterialTheme.typography.bodySmall)
+                    5 -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Text("Настройки и развитие", style = MaterialTheme.typography.headlineSmall, color = ink)
+                        Text("Память, подключение и качество помощи.", color = muted)
+                        Card(colors = CardDefaults.cardColors(containerColor = panel), shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.Psychology, null, tint = accent); Spacer(Modifier.width(9.dp)); Text("Долговременная память", style = MaterialTheme.typography.titleMedium, color = ink) }
+                                Text("Память хранится локально на телефоне. Её можно просматривать и редактировать.", color = muted, style = MaterialTheme.typography.bodySmall)
+                                OutlinedTextField(memoryDraft, { memoryDraft = it }, Modifier.fillMaxWidth().height(160.dp), label = { Text("Что помощнику важно помнить") })
+                                Button(onClick = { savePersonalData() }, modifier = Modifier.fillMaxWidth()) { Text("Сохранить память") }
+                                OutlinedButton(onClick = { memoryDraft = ""; memory = ""; prefs.edit().remove("memory").apply(); status = "Локальная память очищена." }, modifier = Modifier.fillMaxWidth()) { Text("Очистить память") }
+                            }
+                        }
+                        Card(colors = CardDefaults.cardColors(containerColor = panel), shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.Insights, null, tint = mint); Spacer(Modifier.width(9.dp)); Text("Анализ личного прогресса", style = MaterialTheme.typography.titleMedium, color = ink) }
+                                Text("Сопоставляет цели, задачи, дневник и записи о финансах.", color = muted, style = MaterialTheme.typography.bodySmall)
+                                Button(onClick = { runProgressReview() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Проанализировать прогресс") }
+                                if (progressReport.isNotBlank()) Text(progressReport, color = ink)
+                            }
+                        }
+                        Card(colors = CardDefaults.cardColors(containerColor = panel), shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.AutoFixHigh, null, tint = accent); Spacer(Modifier.width(9.dp)); Text("Самопроверка ИИ", style = MaterialTheme.typography.titleMedium, color = ink) }
+                                Text("Помощник ищет слабые места в собственной работе и сохраняет рекомендации для следующих ответов.", color = muted, style = MaterialTheme.typography.bodySmall)
+                                Button(onClick = { runSelfAudit() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "Выполняется…" else "Проверить качество помощи") }
+                                if (selfAudit.isNotBlank()) Text(selfAudit, color = ink)
+                            }
+                        }
+                        Card(colors = CardDefaults.cardColors(containerColor = panel), shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.Cloud, null, tint = accent); Spacer(Modifier.width(9.dp)); Text("Подключение Pemius API", style = MaterialTheme.typography.titleMedium, color = ink) }
+                                OutlinedTextField(apiKey, { apiKey = it }, Modifier.fillMaxWidth(), label = { Text("API-ключ") }, singleLine = true)
+                                OutlinedTextField(model, { model = it }, Modifier.fillMaxWidth(), label = { Text("Название модели") }, singleLine = true)
+                                OutlinedTextField(endpoint, { endpoint = it }, Modifier.fillMaxWidth(), label = { Text("Адрес API") }, singleLine = true)
+                                Row(verticalAlignment = Alignment.CenterVertically) { Text("Озвучивать ответы", Modifier.weight(1f), color = ink); Switch(speak, { speak = it }) }
+                                Row(verticalAlignment = Alignment.CenterVertically) { Text("Автоматически обновлять память", Modifier.weight(1f), color = ink); Switch(autoMemory, { autoMemory = it }) }
+                                Button(onClick = { prefs.edit().putString("api_key", apiKey.trim()).putString("model", model.trim()).putString("endpoint", endpoint.trim()).putBoolean("speak", speak).putBoolean("auto_memory", autoMemory).apply(); status = "Настройки Pemius сохранены." }, modifier = Modifier.fillMaxWidth()) { Text("Сохранить настройки API") }
+                                Text("Ключ хранится в зашифрованном хранилище Android. Не вставляй его в сообщения и не публикуй.", color = muted, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
                     }
                 }
             }
