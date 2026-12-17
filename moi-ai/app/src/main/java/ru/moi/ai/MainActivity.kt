@@ -137,6 +137,7 @@ fun MoiAiApp() {
     var speak by remember { mutableStateOf(prefs.getBoolean("speak", true)) }
     var autoMemory by remember { mutableStateOf(prefs.getBoolean("auto_memory", true)) }
     var input by remember { mutableStateOf("") }
+    var sendAfterVoice by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Добавь API-ключ и модель Pemius в настройках.") }
     var goalsInput by remember { mutableStateOf("") }
@@ -184,7 +185,7 @@ fun MoiAiApp() {
     }
     val speechLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val spoken=result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-        if(!spoken.isNullOrBlank()) input=(input+" "+spoken).trim()
+        if(!spoken.isNullOrBlank()) { input=(input+" "+spoken).trim(); sendAfterVoice=true }
     }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if(granted) {
@@ -242,6 +243,12 @@ $journal
                 history.add(ChatLine("assistant","Не удалось получить ответ: ${e.message ?: "ошибка соединения"}")); saveHistory()
                 status="Проверь Pemius, интернет, название модели и адрес API."
             } finally { busy=false }
+        }
+    }
+    LaunchedEffect(sendAfterVoice, input, busy) {
+        if (sendAfterVoice && input.isNotBlank() && !busy) {
+            sendAfterVoice = false
+            sendMessage()
         }
     }
     fun runProgressReview() {
