@@ -125,6 +125,7 @@ fun MoiAiApp() {
     var reminderTime by remember { mutableStateOf(prefs.getString("reminder_time", "21:00") ?: "21:00") }
     var reminderEnabled by remember { mutableStateOf(prefs.getBoolean("reminder_enabled", false)) }
     var speak by remember { mutableStateOf(prefs.getBoolean("speak", true)) }
+    var autoMemory by remember { mutableStateOf(prefs.getBoolean("auto_memory", true)) }
     var input by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Добавь API-ключ и модель Pemius в настройках.") }
@@ -149,7 +150,7 @@ fun MoiAiApp() {
     fun savePersonalData() {
         saveList("goals", goalItems); saveList("tasks", taskItems); saveList("finance_items", financeItems)
         prefs.edit().putString("memory",memoryDraft).putString("journal",journal).putString("finance_note",financeNote)
-            .putString("self_audit",selfAudit).putBoolean("speak",speak).apply()
+            .putString("self_audit",selfAudit).putBoolean("speak",speak).putBoolean("auto_memory",autoMemory).apply()
         memory = memoryDraft
         status = "Данные сохранены в защищённом хранилище телефона."
     }
@@ -208,6 +209,20 @@ $journal
                 val answer=askModel(system,question,true)
                 history.add(ChatLine("assistant",answer)); saveHistory()
                 if(speak) tts?.speak(answer,TextToSpeech.QUEUE_FLUSH,null,"moi_reply")
+                if (autoMemory && history.size >= 4) {
+                    runCatching {
+                        val transcript = history.takeLast(18).joinToString("\\n") { "${it.role}: ${it.text}" }
+                        val extracted = askModel(
+                            "Ты — модуль аккуратного извлечения долговременной памяти. Сформируй короткий список устойчивых целей, предпочтений, рабочих обстоятельств и повторяющихся ограничений, которые пользователь явно сообщил. Не включай пароли, API-ключи, номера документов, медицинские подробности, интимные сведения и догадки. Сохрани только полезные факты, не добавляй выдумок. Если новых фактов нет — верни текущую память без изменений. Максимум 1200 знаков.",
+                            "Текущая память:\\n$memory\\n\\nПоследний разговор:\\n$transcript"
+                        )
+                        if (extracted.isNotBlank() && extracted.length <= 1800) {
+                            memory = extracted
+                            memoryDraft = extracted
+                            prefs.edit().putString("memory", extracted).apply()
+                        }
+                    }
+                }
                 status="Ответ получен. История сохранена."
             } catch(e:Exception) {
                 history.add(ChatLine("assistant","Не удалось получить ответ: ${e.message ?: "ошибка соединения"}")); saveHistory()
@@ -295,9 +310,9 @@ $journal
                         Button(onClick={if(journalDraft.isNotBlank()){val stamp=SimpleDateFormat("dd.MM.yyyy HH:mm",Locale("ru")).format(Date());journal="$journal\n$stamp: ${journalDraft.trim()}".trim();prefs.edit().putString("journal",journal).apply();journalDraft="";status="Запись дня сохранена."}}) { Text("Сохранить запись дня") }
                         Spacer(Modifier.height(12.dp))
                         Text("Напоминание каждый день",style=MaterialTheme.typography.titleMedium)
-                        Row(verticalAlignment=Alignment.CenterVertically) { Text("Напоминать вечером",Modifier.weight(1f)); Switch(reminderEnabled,{reminderEnabled=it;prefs.edit().putBoolean("reminder_enabled",it).apply();if(it){if(Build.VERSION.SDK_INT>=33 && ContextCompat.checkSelfPermission(context,Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) else DailyReminderReceiver.scheduleNext(context,reminderTime)}else DailyReminderReceiver.cancel(context)}) }
+                        Row(verticalAlignment=Alignment.CenterVertically) { Text("Напоминать вечером",Modifier.weight(1f)); Switch(reminderEnabled,{reminderEnabled=it;prefs.edit().putBoolean("reminder_enabled",it).apply();context.getSharedPreferences("moi_reminder",Context.MODE_PRIVATE).edit().putBoolean("enabled",it).putString("time",reminderTime).apply();if(it){if(Build.VERSION.SDK_INT>=33 && ContextCompat.checkSelfPermission(context,Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) else DailyReminderReceiver.scheduleNext(context,reminderTime)}else DailyReminderReceiver.cancel(context)}) }
                         OutlinedTextField(reminderTime,{reminderTime=it.filter { c -> c.isDigit() || c==':' }.take(5)},Modifier.fillMaxWidth(),label={Text("Время (ЧЧ:ММ), например 21:00")},singleLine=true)
-                        Button(onClick={if(reminderTime.matches(Regex("([01]?[0-9]|2[0-3]):[0-5][0-9]"))){prefs.edit().putString("reminder_time",reminderTime).apply();if(reminderEnabled)DailyReminderReceiver.scheduleNext(context,reminderTime);status="Время напоминания сохранено."}else status="Введи время в формате ЧЧ:ММ."}) { Text("Сохранить время") }
+                        Button(onClick={if(reminderTime.matches(Regex("([01]?[0-9]|2[0-3]):[0-5][0-9]"))){prefs.edit().putString("reminder_time",reminderTime).apply();context.getSharedPreferences("moi_reminder",Context.MODE_PRIVATE).edit().putString("time",reminderTime).apply();if(reminderEnabled)DailyReminderReceiver.scheduleNext(context,reminderTime);status="Время напоминания сохранено."}else status="Введи время в формате ЧЧ:ММ."}) { Text("Сохранить время") }
                         Text("Android может немного сдвигать время доставки для экономии батареи. После перезагрузки телефона напоминание нужно будет включить заново.",style=MaterialTheme.typography.bodySmall)
                     }
                     5 -> Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -317,7 +332,8 @@ $journal
                         OutlinedTextField(model,{model=it},Modifier.fillMaxWidth(),label={Text("Название модели")},singleLine=true)
                         OutlinedTextField(endpoint,{endpoint=it},Modifier.fillMaxWidth(),label={Text("Адрес API")},singleLine=true)
                         Row(verticalAlignment=Alignment.CenterVertically) { Text("Озвучивать ответы",Modifier.weight(1f)); Switch(speak,{speak=it}) }
-                        Button(onClick={prefs.edit().putString("api_key",apiKey.trim()).putString("model",model.trim()).putString("endpoint",endpoint.trim()).putBoolean("speak",speak).apply();status="Настройки Pemius сохранены."},modifier=Modifier.fillMaxWidth()) { Text("Сохранить настройки API") }
+                        Row(verticalAlignment=Alignment.CenterVertically) { Text("Автоматически обновлять память",Modifier.weight(1f)); Switch(autoMemory,{autoMemory=it}) }
+                        Button(onClick={prefs.edit().putString("api_key",apiKey.trim()).putString("model",model.trim()).putString("endpoint",endpoint.trim()).putBoolean("speak",speak).putBoolean("auto_memory",autoMemory).apply();status="Настройки Pemius сохранены."},modifier=Modifier.fillMaxWidth()) { Text("Сохранить настройки API") }
                         Text("Ключ хранится в зашифрованном хранилище Android. Не вставляй его в сообщения и не публикуй.",style=MaterialTheme.typography.bodySmall)
                     }
                 }
