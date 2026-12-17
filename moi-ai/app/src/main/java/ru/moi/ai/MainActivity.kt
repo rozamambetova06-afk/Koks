@@ -290,7 +290,7 @@ $journal
                         Row(verticalAlignment=Alignment.CenterVertically) {
                             OutlinedTextField(input,{input=it},Modifier.weight(1f),placeholder={Text("Напиши или скажи…")},maxLines=4)
                             IconButton(onClick={permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)}) { Icon(Icons.Default.Mic,"Голосовой ввод") }
-                            IconButton(onClick={::sendMessage},enabled=!busy) { Icon(Icons.Default.Send,"Отправить") }
+                            IconButton(onClick={sendMessage()},enabled=!busy) { Icon(Icons.Default.Send,"Отправить") }
                         }
                     }
                     1 -> Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -348,12 +348,12 @@ $journal
                         Spacer(Modifier.height(14.dp))
                         Text("Анализ личного прогресса",style=MaterialTheme.typography.titleMedium)
                         Text("Сопоставляет цели, задачи, дневник и записи о финансах, чтобы предложить приоритеты.")
-                        Button(onClick=::runProgressReview,enabled=!busy,modifier=Modifier.fillMaxWidth()) { Text("Проанализировать мой прогресс") }
+                        Button(onClick={runProgressReview()},enabled=!busy,modifier=Modifier.fillMaxWidth()) { Text("Проанализировать мой прогресс") }
                         if(progressReport.isNotBlank()) Card(Modifier.fillMaxWidth().padding(top=8.dp)) { Text(progressReport,Modifier.padding(12.dp)) }
                         Spacer(Modifier.height(16.dp))
                         Text("Самопроверка ИИ",style=MaterialTheme.typography.titleMedium)
                         Text("Помощник анализирует качество своей помощи, выявляет пробелы контекста и предлагает, что улучшить. Это анализ, а не автоматическое переобучение модели.")
-                        Button(onClick=::runSelfAudit,enabled=!busy,modifier=Modifier.fillMaxWidth()) { Text(if(busy) "Выполняется…" else "Проверить качество моей помощи") }
+                        Button(onClick={runSelfAudit()},enabled=!busy,modifier=Modifier.fillMaxWidth()) { Text(if(busy) "Выполняется…" else "Проверить качество моей помощи") }
                         if(selfAudit.isNotBlank()) Card(Modifier.fillMaxWidth().padding(top=8.dp)) { Text(selfAudit,Modifier.padding(12.dp)) }
                         Spacer(Modifier.height(12.dp))
                         Text("Подключение Pemius API",style=MaterialTheme.typography.titleMedium)
